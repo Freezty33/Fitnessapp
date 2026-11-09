@@ -852,31 +852,6 @@ body {
 .modal-box-header { display: contents; }
 .modal-box-scroll  { display: contents; }
 
-/* Video source tabs */
-.video-tabs {
-  display: flex;
-  gap: 0;
-  margin-bottom: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-.video-tab {
-  flex: 1;
-  background: var(--surface);
-  border: none;
-  color: var(--muted);
-  padding: 10px 16px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  transition: all 0.18s;
-  border-right: 1px solid var(--border);
-}
-.video-tab:last-child { border-right: none; }
-.video-tab:hover { color: var(--accent); background: rgba(200,255,0,0.05); }
-.video-tab.active { background: rgba(200,255,0,0.1); color: var(--accent); border-bottom: 2px solid var(--accent); }
-
 /* YouTube panel */
 .youtube-input-row {
   display: flex;
@@ -974,20 +949,6 @@ body {
 }
 .youtube-empty span { font-size: 28px; }
 
-.video-upload-area {
-  background: var(--surface); border: 2px dashed var(--border); border-radius: var(--radius);
-  min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  margin-bottom: 0; padding: 20px; transition: border-color 0.2s;
-}
-.video-upload-area:hover { border-color: rgba(200,255,0,0.4); }
-#video-placeholder { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.upload-icon {
-  width: 52px; height: 52px; border-radius: 50%;
-  background: rgba(200,255,0,0.1); border: 1px solid rgba(200,255,0,0.3);
-  display: flex; align-items: center; justify-content: center; font-size: 22px; color: var(--accent);
-}
-#video-placeholder p { font-size: 13px; color: var(--muted); }
-.upload-label { cursor: pointer; }
 
 
 .notes-area { display: flex; flex-direction: column; gap: 10px; }
@@ -3668,3 +3629,25 @@ body {
   cursor: pointer;
 }
 .btn-delete-plan:active { background: rgba(255,68,68,.16); }
+
+/* Coach plan-save indicator */
+#plan-save-status {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  transform: translateX(-50%);
+  z-index: 9999;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(30,30,30,.92);
+  color: #bbb;
+  border: 1px solid rgba(255,255,255,.12);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s;
+}
+#plan-save-status.show { opacity: 1; }
+#plan-save-status[data-state="saved"] { color: #6FCF97; }
+#plan-save-status[data-state="error"] { color: #FF6B6B; border-color: rgba(255,68,68,.5); pointer-events: auto; cursor: pointer; }

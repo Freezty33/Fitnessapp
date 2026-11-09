@@ -1,0 +1,96 @@
+// ============================================================
+// sync-core.js — Pure sync logic (no DOM, no Supabase), unit-tested
+// with `node --test tests/`. Loaded before app.js.
+// ============================================================
+
+// Serial, latest-wins save queue for the coach's plan.
+//  - queue(sid, snapshot): debounce, keep only the newest snapshot per student
+//  - one save in flight at a time (older request can never land after a newer one)
+//  - a failed save stays queued (dirty) and is retried with backoff
+//  - isDirty(sid): true from the first edit until the save succeeded
+function createPlanSaveQueue({
+  save,                                   // async (sid, snapshot) => false | anything else = success
+  onStatus = () => {},                    // 'dirty' | 'saving' | 'saved' | 'error'
+  debounceMs = 800,
+  retryDelays = [3000, 10000, 30000],
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+} = {}) {
+  const pending = new Map();              // sid -> newest snapshot not yet saved
+  let debounceTimer = null;
+  let retryTimer = null;
+  let savingSid = null;
+  let draining = null;
+  let retryCount = 0;
+
+  function queue(sid, snapshot) {
+    pending.set(sid, snapshot);
+    clearTimer(debounceTimer);
+    debounceTimer = setTimer(flush, debounceMs);
+    onStatus('dirty');
+  }
+
+  function flush() {
+    clearTimer(debounceTimer); debounceTimer = null;
+    clearTimer(retryTimer);    retryTimer = null;
+    return drain();
+  }
+
+  function drain() {
+    if (draining) return draining;
+    if (!pending.size) return Promise.resolve();   // nothing to save: leave state untouched
+    draining = (async () => {
+      let failed = false;
+      while (pending.size) {
+        const [sid, snap] = pending.entries().next().value;
+        pending.delete(sid);
+        savingSid = sid;
+        onStatus('saving');
+        let ok = false;
+        try { ok = (await save(sid, snap)) !== false; } catch (e) { ok = false; }
+        savingSid = null;
+        if (!ok) {
+          if (!pending.has(sid)) pending.set(sid, snap);   // keep dirty unless a newer edit exists
+          failed = true;
+          break;
+        }
+      }
+      draining = null;
+      if (failed) {
+        const delay = retryDelays[Math.min(retryCount, retryDelays.length - 1)];
+        retryCount++;
+        retryTimer = setTimer(() => { retryTimer = null; drain(); }, delay);
+        onStatus('error');
+      } else {
+        retryCount = 0;
+        onStatus('saved');
+      }
+    })();
+    return draining;
+  }
+
+  return {
+    queue,
+    flush,
+    isDirty: sid => pending.has(sid) || savingSid === sid,
+    hasWork: () => pending.size > 0 || savingSid !== null,
+  };
+}
+
+// Merge a student's exercise_log into a plan week.
+// The student's own view shows what they logged; the coach's plan must keep
+// the TARGET series/reps/charge (only the "réalisé" value is shown), otherwise
+// the next coach save would write realised values back as targets.
+function applyLogToWeek(week, log, coach) {
+  if (!coach) {
+    if (log.series_done) week.series = log.series_done;
+    if (log.reps_done)   week.reps   = log.reps_done;
+    if (log.charge_kg != null) week.charge = log.charge_kg;
+  }
+  week.done = log.completed ? (log.done_value || week.done || '') : '';
+  return week;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { createPlanSaveQueue, applyLogToWeek };
+}

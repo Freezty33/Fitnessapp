@@ -55,7 +55,7 @@ let currentDay  = 1;
 let currentNutDay = 'lundi';
 let currentExercise = null;
 let charts = {};
-let savedVideos, savedYoutube, savedNotes, savedProgress, mealOptions, weekCount, dayCount;
+let savedYoutube, savedNotes, savedProgress, mealOptions, weekCount, dayCount;
 
 // Timer state (keyed by exercise index in current view)
 let timerState = {};
@@ -87,7 +87,6 @@ function ytUrlFor(ex) {
 function loadProfileData() {
   const saved = JSON.parse(localStorage.getItem(pk('training')) || 'null');
   trainingData.days = saved || JSON.parse(JSON.stringify(_DEFAULT_DAYS));
-  savedVideos   = JSON.parse(localStorage.getItem(pk('videos'))   || '{}');
   savedYoutube  = JSON.parse(localStorage.getItem(pk('youtube'))  || '{}');
   savedNotes    = JSON.parse(localStorage.getItem(pk('notes'))    || '{}');
   savedProgress = JSON.parse(localStorage.getItem(pk('progress')) || 'null') || { weeks: [], poids: [], graisse: [], eau: [], muscle: [] };
@@ -116,18 +115,61 @@ function persistCounts() {
 // ── Sync full plan structure to Supabase ──────────────────────
 // Called after any structural edit (exercises, days, weeks, labels).
 // Debounced so rapid edits don't flood the API.
-let _planSaveTimer = null;
-let _pendingPlanSave = null;
+// Serial latest-wins queue (sync-core.js): one RPC in flight, failures stay
+// dirty and are retried, the snapshot is bound to the student at EDIT time.
+const _planQueue = createPlanSaveQueue({
+  save: (sid, snap) => _savePlanToSupabase(sid, snap),
+  onStatus: _setPlanSaveStatus,
+});
 
-// Run a debounced plan save right now (called before switching student,
-// while the snapshot's generation is still current).
-function flushPendingPlanSave() {
-  if (!_pendingPlanSave) return;
-  clearTimeout(_planSaveTimer);
-  const { sid, snap } = _pendingPlanSave;
-  _pendingPlanSave = null;
-  _savePlanToSupabase(sid, snap);
+// Run the queued plan save right now (before switching student / hiding the app).
+function flushPendingPlanSave() { return _planQueue.flush(); }
+function _planDirtyFor(sid) { return _planQueue.isDirty(sid); }
+
+// Small coach-only indicator: Modifié… / Enregistrement… / Enregistré / Échec ↻
+let _planStatusEl = null;
+let _planStatusHide = null;
+function _setPlanSaveStatus(state) {
+  if (typeof isCoach !== 'function' || !isCoach()) return;
+  if (!_planStatusEl) {
+    _planStatusEl = document.createElement('div');
+    _planStatusEl.id = 'plan-save-status';
+    _planStatusEl.onclick = () => { if (_planStatusEl.dataset.state === 'error') flushPendingPlanSave(); };
+    document.body.appendChild(_planStatusEl);
+  }
+  const labels = {
+    dirty:  'Modifié…',
+    saving: 'Enregistrement…',
+    saved:  '✓ Enregistré',
+    error:  '⚠ Échec de la sauvegarde — toucher pour réessayer',
+  };
+  clearTimeout(_planStatusHide);
+  _planStatusEl.dataset.state = state;
+  _planStatusEl.textContent = labels[state] || '';
+  _planStatusEl.classList.add('show');
+  if (state === 'saved') _planStatusHide = setTimeout(() => _planStatusEl.classList.remove('show'), 1800);
 }
+
+// True while the coach has unsaved edits or is typing in a field: a background
+// reload must not replace the plan (or re-render the DOM) under their hands.
+function _coachIsEditing(sid) {
+  if (typeof isCoach !== 'function' || !isCoach()) return false;
+  if (_planDirtyFor(sid)) return true;
+  const a = document.activeElement;
+  return !!(a && (a.isContentEditable || a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'));
+}
+
+let _deferReloadTimer = null;
+function _deferStudentReload(sid) {
+  clearTimeout(_deferReloadTimer);
+  _deferReloadTimer = setTimeout(() => { if (Ctx.id === sid) loadStudentData(sid); }, 3000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushPendingPlanSave();
+});
+window.addEventListener('pagehide', () => { flushPendingPlanSave(); });
+window.addEventListener('online', () => { if (_planQueue.hasWork()) flushPendingPlanSave(); });
 
 // Coach edit of series/reps/charge on week wIdx -> push to the following weeks.
 // A later week is overwritten only if it is empty or still holds the previous
@@ -144,31 +186,34 @@ function _propagateToNextWeeks(ex, wIdx, field, oldVal) {
 
 function persistTraining() {
   localStorage.setItem(pk('training'), JSON.stringify(trainingData.days));
+  if (typeof isCoach !== 'function' || !isCoach()) return;  // only coaches write plans
   // Capture the student and a deep copy of the plan at EDIT TIME, not at timer-fire time (fixes C7)
   const sid = Ctx.id;
-  const snap = {
-    gen: Ctx.gen,
+  if (!sid) return;
+  _planQueue.queue(sid, {
     weekCount,
     dayCount,
     days: JSON.parse(JSON.stringify(trainingData.days)),
-  };
-  clearTimeout(_planSaveTimer);
-  _pendingPlanSave = { sid, snap };
-  _planSaveTimer = setTimeout(flushPendingPlanSave, 800);
+  });
 }
 
+// Returns false on failure so the queue keeps the plan dirty and retries.
+// Bound to (studentId, snapshot) captured at edit time, so it stays correct
+// even if the coach has switched student since.
 async function _savePlanToSupabase(studentId, snapshot) {
-  if (typeof isCoach !== 'function' || !isCoach()) return;  // only coaches update plans
-  if (typeof sb === 'undefined' || !studentId) return;
-  if (!Ctx.isCurrent(snapshot.gen)) return;  // stale: student switched before timer fired
+  if (typeof isCoach !== 'function' || !isCoach()) return true;  // only coaches update plans
+  if (typeof sb === 'undefined' || !studentId) return true;
 
   // Fetch the plan id
-  const { data: plan } = await sb
+  const { data: plan, error: planErr } = await sb
     .from('workout_plans')
     .select('id')
     .eq('student_id', studentId)
     .maybeSingle();
-  if (!plan) return;
+  if (planErr || !plan) {
+    console.error('[plan save] plan row not found', planErr && planErr.message);
+    return false;
+  }
 
   // Flatten the exercises for the RPC
   const exercises = [];
@@ -198,8 +243,14 @@ async function _savePlanToSupabase(studentId, snapshot) {
 
   if (error) {
     console.error('[plan save]', error.message);
-    // Keep the dirty flag: the plan is unsaved, will retry on next timer
+    return false;  // queue keeps the plan dirty and retries
   }
+
+  // Remember the server timestamp of OUR save so the next loadStudentData does
+  // not see the plan as "newer remotely" and overwrite the local state.
+  const { data: fresh } = await sb.from('workout_plans').select('updated_at').eq('id', plan.id).maybeSingle();
+  if (fresh && fresh.updated_at) localStorage.setItem(pk('planUpdatedAt', studentId), fresh.updated_at);
+  return true;
 }
 
 // ============================================================
@@ -1054,7 +1105,14 @@ function startWorkoutMode(startIdx) {
   if (!exercises.length) return;
   const wIdx = currentWeek - 1;
 
-  _wm = { exercises, wIdx, current: startIdx };
+  // `exercises` is a live getter: if the plan object is replaced (reload, delete,
+  // repeat) the workout mode keeps editing the array that is actually saved.
+  const wmDay = currentDay;
+  _wm = {
+    get exercises() { const d = trainingData.days[wmDay]; return (d && d.exercises) || []; },
+    wIdx,
+    current: startIdx,
+  };
 
   const overlay = document.createElement('div');
   overlay.id = 'workout-overlay';
@@ -1231,7 +1289,7 @@ function _wmRender(dir) {
           <span class="wm-card-label">REPS & SÉRIES RÉALISÉS</span>
           ${prevHint}
         </div>
-        <span class="wm-done-input" contenteditable="true" id="wm-done-input"
+        <span class="wm-done-input" contenteditable="true" id="wm-done-input" data-orig="${h(done)}"
               onblur="saveWmDone()">${h(done)}</span>
       </div>
 
@@ -1347,16 +1405,35 @@ function saveWmDone() {
   const ex = exercises[current];
   if (!ex.weeks) ex.weeks = [];
   while (ex.weeks.length <= wIdx) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
+  // "Réalisé" belongs to the student. The coach's field was drawn earlier and may
+  // be stale: only write it if the coach actually typed something in it.
+  const coach = typeof isCoach === 'function' && isCoach();
+  if (coach && val === (el.dataset.orig ?? '')) return;
   ex.weeks[wIdx].done = val;
+  el.dataset.orig = val;
   trainingData.days[currentDay].exercises[current] = ex;
   persistTraining();
   updateKPIs();
   _updateTrainingTabDot();
-  _syncWmLog();
+  _syncWmLog(true);   // reached only if the coach really typed a value
 }
 
-function _syncWmLog() {
+// Live refresh of the open workout mode after a reload brought a newer "réalisé"
+function _wmRefreshDone() {
+  if (!_wm) return;
+  const el = document.getElementById('wm-done-input');
+  const ex = _wm.exercises[_wm.current];
+  if (!el || !ex || document.activeElement === el) return;
+  const w = (ex.weeks && ex.weeks[_wm.wIdx]) || {};
+  const v = String(w.done ?? '');
+  el.textContent = v;
+  el.dataset.orig = v;
+}
+
+function _syncWmLog(force) {
   if (!_wm || typeof activeStudentId !== 'function' || !activeStudentId()) return;
+  // A coach editing targets must not write a log for the student (stale "done")
+  if (typeof isCoach === 'function' && isCoach() && !force) return;
   const { exercises, wIdx, current } = _wm;
   const ex = exercises[current];
   const w  = ex.weeks[wIdx] || {};
@@ -1525,7 +1602,6 @@ function renderTraining() {
 
   dayData.exercises.forEach((ex, i) => {
     const w = ex.weeks[wIdx] || { series:'', reps:'', charge:'', done:'' };
-    const hasVideo = savedVideos[ex.name];
 
     // Feature 2: previous session hints
     let prevHint = '';
@@ -1592,9 +1668,9 @@ function renderTraining() {
             </div>
           </div>
           <div class="ex-actions">
-            <div class="ex-video-badge ${(hasVideo || ytUrlFor(ex)) ? 'has-video' : ''}"
+            <div class="ex-video-badge ${ytUrlFor(ex) ? 'has-video' : ''}"
                  onclick="openExerciseModal(${currentDay},${i})">
-              ${(hasVideo || ytUrlFor(ex)) ? '▶ Vidéo' : (isCoach() ? '+ Vidéo' : '')}
+              ${ytUrlFor(ex) ? '▶ Vidéo' : (isCoach() ? '+ Vidéo' : '')}
             </div>
             <button class="ex-delete-btn" onclick="deleteExercise(${currentDay},${i})" title="Supprimer">✕</button>
           </div>
@@ -2359,8 +2435,10 @@ function saveWeekField(dayId, exIdx, wIdx, field, el) {
   updateKPIs();
   if (field === 'done') _updateTrainingTabDot();
 
-  // Sync to Supabase if authenticated
-  if (typeof activeStudentId === 'function' && activeStudentId()) {
+  // Sync to Supabase if authenticated. A coach editing targets (series/reps/charge)
+  // must not write a log: it would carry a stale "réalisé" over the student's.
+  const _coachTargetEdit = typeof isCoach === 'function' && isCoach() && (field !== 'done' || String(oldVal ?? '') === String(val));
+  if (!_coachTargetEdit && typeof activeStudentId === 'function' && activeStudentId()) {
     const ex = trainingData.days[dayId].exercises[exIdx];
     const w  = weeks[wIdx];
     saveExerciseLog(activeStudentId(), {
@@ -2539,22 +2617,6 @@ function openExerciseModal(dayId, exIdx) {
   document.getElementById('modal-exercise-name').textContent = ex.name;
   document.getElementById('modal-exercise-tips').textContent = ex.tips || '';
 
-  const video = document.getElementById('exercise-video');
-  const placeholder = document.getElementById('video-placeholder');
-  const changeBtn = document.getElementById('change-video-btn');
-
-  // Restore file-video state
-  if (savedVideos[ex.name]) {
-    video.src = savedVideos[ex.name];
-    video.style.display = 'block';
-    placeholder.style.display = 'none';
-    changeBtn.style.display = 'inline-block';
-  } else {
-    video.style.display = 'none';
-    placeholder.style.display = 'flex';
-    changeBtn.style.display = 'none';
-  }
-
   // Restore YouTube state
   const ytUrl = ytUrlFor(ex);
   document.getElementById('youtube-url-input').value = ytUrl;
@@ -2566,37 +2628,16 @@ function openExerciseModal(dayId, exIdx) {
     document.getElementById('youtube-empty').style.display = 'flex';
   }
 
-  // Show the tab that has content, default to file
-  if (!savedVideos[ex.name] && ytUrl) {
-    switchVideoTab('youtube');
-  } else {
-    switchVideoTab('file');
-  }
-
-  // Students only watch: no link input, no local-file tab (files never leave the coach's device)
-  const readOnly = !isCoach();
+  // Students only watch: no link input
   const inputRow = document.querySelector('#vpanel-youtube .youtube-input-row');
-  if (inputRow) inputRow.style.display = readOnly ? 'none' : '';
-  const fileTab = document.getElementById('vtab-file');
-  if (fileTab) fileTab.style.display = readOnly ? 'none' : '';
-  if (readOnly) switchVideoTab('youtube');
+  if (inputRow) inputRow.style.display = isCoach() ? '' : 'none';
 
   document.getElementById('video-modal').classList.remove('hidden');
 }
 
 function closeVideoModal() {
   document.getElementById('video-modal').classList.add('hidden');
-  document.getElementById('exercise-video').pause();
-}
-
-// ============================================================
-// VIDEO TAB SWITCHING
-// ============================================================
-function switchVideoTab(tab) {
-  document.getElementById('vpanel-file').style.display    = tab === 'file'    ? 'block' : 'none';
-  document.getElementById('vpanel-youtube').style.display = tab === 'youtube' ? 'block' : 'none';
-  document.getElementById('vtab-file').classList.toggle('active',    tab === 'file');
-  document.getElementById('vtab-youtube').classList.toggle('active', tab === 'youtube');
+  clearYoutubeInline();
 }
 
 // ============================================================
@@ -2694,20 +2735,6 @@ function saveYoutubeLink() {
   const btn = document.querySelector('#vpanel-youtube .btn-primary');
   btn.textContent = '✓ Enregistré';
   setTimeout(() => btn.textContent = 'Enregistrer', 1500);
-}
-
-function handleVideoUpload(event) {
-  const file = event.target.files[0];
-  if (!file || !currentExercise) return;
-  const url = URL.createObjectURL(file);
-  savedVideos[currentExercise] = url;
-  localStorage.setItem(pk('videos'), JSON.stringify(savedVideos));
-  const video = document.getElementById('exercise-video');
-  video.src = url;
-  video.style.display = 'block';
-  document.getElementById('video-placeholder').style.display = 'none';
-  document.getElementById('change-video-btn').style.display = 'inline-block';
-  renderTraining();
 }
 
 function saveNotes() {
@@ -4005,17 +4032,22 @@ async function loadStudentData(studentId) {
   }
 
   // Paint immediately from localStorage cache — only reset nav when switching students
-  if (switchingStudent) {
-    workoutFeedback = {}; // reset before loadProfileData to avoid stale data from prior student
-    loadProfileData(); // resets currentDay/currentWeek to 1
+  // (skipped while the coach has unsaved edits / is typing: re-rendering would drop them)
+  if (!switchingStudent && _coachIsEditing(studentId)) {
+    _deferStudentReload(studentId);
   } else {
-    // Reload data but preserve current navigation position
-    const savedDay = currentDay, savedWeek = currentWeek;
-    loadProfileData();
-    currentDay = savedDay; currentWeek = savedWeek;
+    if (switchingStudent) {
+      workoutFeedback = {}; // reset before loadProfileData to avoid stale data from prior student
+      loadProfileData(); // resets currentDay/currentWeek to 1
+    } else {
+      // Reload data but preserve current navigation position
+      const savedDay = currentDay, savedWeek = currentWeek;
+      loadProfileData();
+      currentDay = savedDay; currentWeek = savedWeek;
+    }
+    renderSelectors();
+    renderTraining();
   }
-  renderSelectors();
-  renderTraining();
 
   // Fetch workout plan from Supabase in background
   const { data: plan } = await sb
@@ -4027,7 +4059,12 @@ async function loadStudentData(studentId) {
 
   if (!Ctx.isCurrent(gen)) return;  // student switched: drop this response
 
-  if (plan) {
+  // Coach with unsaved/being-typed edits: never replace the plan under their hands.
+  // Retried a few seconds later, once the save went through.
+  const planBusy = !switchingStudent && _coachIsEditing(studentId);
+  if (planBusy) _deferStudentReload(studentId);
+
+  if (plan && !planBusy) {
     // Reload from Supabase whenever the coach has saved a newer version.
     // Compare ISO timestamps: remote wins if no local timestamp exists or if remote is newer.
     const localTs  = localStorage.getItem(pk('planUpdatedAt'));
@@ -4070,8 +4107,10 @@ async function loadStudentData(studentId) {
       .not('day_number', 'is', null)
       .order('synced_at', { ascending: true });
     if (!Ctx.isCurrent(gen)) return;
+    const logsBusy = !switchingStudent && _coachIsEditing(studentId);
+    if (logsBusy) _deferStudentReload(studentId);
     let applied = false;
-    (logs || []).forEach(l => {
+    (logsBusy ? [] : (logs || [])).forEach(l => {
       if (plan && plan.updated_at && l.synced_at && l.synced_at <= plan.updated_at) return;
       const day = trainingData.days[l.day_number];
       const ex = day && (day.exercises || []).find(e => e.name === l.exercise_name);
@@ -4079,16 +4118,15 @@ async function loadStudentData(studentId) {
       if (!ex.weeks) ex.weeks = [];
       while (ex.weeks.length < l.week_number) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
       const w = ex.weeks[l.week_number - 1];
-      if (l.series_done) w.series = l.series_done;
-      if (l.reps_done)   w.reps   = l.reps_done;
-      if (l.charge_kg != null) w.charge = l.charge_kg;
-      w.done = l.completed ? (l.done_value || w.done || '') : '';
+      // Coach keeps the TARGET series/reps/charge; only "réalisé" is merged (sync-core.js)
+      applyLogToWeek(w, l, typeof isCoach === 'function' && isCoach());
       applied = true;
     });
     if (applied) {
       localStorage.setItem(pk('training'), JSON.stringify(trainingData.days));
       renderTraining();
       _renderSeanceFooter(currentDay + '_' + currentWeek);
+      _wmRefreshDone();
     }
   }
 
@@ -4601,53 +4639,108 @@ let _currentCoachId = null; // set by loadStudentData when student signs in
 
 // ── Supabase helpers ──────────────────────────────────────────
 
+const RDV_CELLS = rdvDefaultCells(8, 20);   // 08:00 … 20:30 start times
+
 async function _rdvOpenDefaultWeek(coachId) {
   const rows = [];
-  RDV_DAYS.forEach(day => {
-    for (let hr = 8; hr <= 20; hr++) {
-      rows.push({ coach_id: coachId, day_label: day, hour: hr });
-    }
-  });
-  await sb.from('coach_availability').upsert(rows, { onConflict: 'coach_id,day_label,hour' });
+  RDV_DAYS.forEach(day => RDV_CELLS.forEach(start_min => {
+    rows.push({ coach_id: coachId, day_label: day, start_min, hour: Math.floor(start_min / 60) });
+  }));
+  const { error } = await sb.from('coach_availability').upsert(rows, { onConflict: 'coach_id,day_label,start_min' });
+  if (error) throw new Error(error.message);
 }
 
 async function _rdvCloseDay(coachId, day) {
-  await sb.from('coach_availability').delete().eq('coach_id', coachId).eq('day_label', day);
+  const { error } = await sb.from('coach_availability').delete().eq('coach_id', coachId).eq('day_label', day);
+  if (error) throw new Error(error.message);
 }
 
 async function _rdvLoadSlots(coachId) {
   if (!coachId || typeof sb === 'undefined') return [];
-  const { data } = await sb.from('coach_availability').select('*').eq('coach_id', coachId);
+  const { data, error } = await sb.from('coach_availability').select('id,day_label,start_min').eq('coach_id', coachId);
+  if (error) throw new Error(error.message);
   return data || [];
 }
 
 async function _rdvLoadBookings(coachId) {
-  if (!coachId || typeof sb === 'undefined') return [];
-  const { data } = await sb
+  const { data, error } = await sb
     .from('rdv_bookings')
-    .select('*, student_profiles(profiles!student_profiles_user_id_fkey(full_name))')
+    .select('id,day_label,start_min,student_id,student_profiles(profiles!student_profiles_user_id_fkey(full_name))')
     .eq('coach_id', coachId);
+  if (error) throw new Error(error.message);
   return data || [];
 }
 
-async function _rdvToggleSlot(coachId, day, hour, currentlyOpen, slotId) {
-  if (currentlyOpen) {
-    await sb.from('coach_availability').delete().eq('id', slotId);
-  } else {
-    await sb.from('coach_availability').insert({ coach_id: coachId, day_label: day, hour });
-  }
+// Student: RLS returns only the caller's own bookings
+async function _rdvLoadMyBookings() {
+  const { data, error } = await sb.from('rdv_bookings').select('id,day_label,start_min,student_id');
+  if (error) throw new Error(error.message);
+  return data || [];
 }
 
-async function _rdvBookSlot(coachId, studentId, day, hour) {
-  const { error } = await sb.from('rdv_bookings').insert({
-    coach_id: coachId, student_id: studentId, day_label: day, hour,
-  });
-  if (error && error.code === '23505') throw new Error('Ce créneau vient d\'être réservé. Veuillez en choisir un autre.');
+// Student: occupied start times of the coach, without who booked them (rdv_taken_slots)
+async function _rdvLoadTaken() {
+  const { data, error } = await sb.rpc('rdv_taken_slots');
+  if (error) throw new Error(error.message);
+  return data || [];
+}
+
+async function _rdvInsertCell(coachId, day, startMin) {
+  const { data, error } = await sb.from('coach_availability')
+    .insert({ coach_id: coachId, day_label: day, start_min: startMin, hour: Math.floor(startMin / 60) })
+    .select('id').single();
+  if (error) { const err = new Error(error.message); err.code = error.code; throw err; }
+  return data.id;
+}
+
+async function _rdvDeleteCell(slotId) {
+  const { error } = await sb.from('coach_availability').delete().eq('id', slotId);
   if (error) throw new Error(error.message);
 }
 
-async function _rdvCancelBooking(bookingId) {
-  await sb.from('rdv_bookings').delete().eq('id', bookingId);
+// Server derives student and coach from auth.uid() and checks both half-hours are open
+async function _rdvBookSlot(day, startMin) {
+  const { error } = await sb.rpc('book_rdv', { p_day: day, p_start_min: startMin });
+  if (error) throw new Error(rdvErrorMessage(error));
+}
+
+async function _rdvCancelBooking(bookingId, studentId = null) {
+  let q = sb.from('rdv_bookings').delete().eq('id', bookingId);
+  if (studentId) q = q.eq('student_id', studentId);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
+}
+
+async function _rdvRun(action, refresh) {
+  try { await action(); } catch (e) { alert(e.message); }
+  refresh();
+}
+
+// Replace the view content in one step and keep the scroll position
+// (the page scrolls at window level, so an emptied container jumps to the top).
+function _rdvSwap(container, nodes) {
+  const y = window.scrollY;
+  container.replaceChildren(...nodes);
+  if (container.isConnected) window.scrollTo(0, y);
+}
+
+const _rdvById = rows => [...rows].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+
+function _rdvErrorMsg(msg) {
+  const p = document.createElement('p');
+  p.className = 'rdv-empty';
+  p.textContent = 'Erreur : ' + msg;
+  return p;
+}
+
+function _rdvTitle() {
+  const title = document.createElement('div');
+  title.className = 'rdv-title';
+  title.append('📅 ');
+  const strong = document.createElement('strong');
+  strong.textContent = 'Rendez-Vous Coaching';
+  title.appendChild(strong);
+  return title;
 }
 
 // ── Entry point ───────────────────────────────────────────────
@@ -4655,13 +4748,17 @@ async function _rdvCancelBooking(bookingId) {
 function renderRdvTab() {
   const root = document.getElementById('rdv-root');
   if (!root) return;
-  root.innerHTML = '<p style="color:#555;padding:24px;text-align:center">Chargement…</p>';
   const coach = typeof isCoach === 'function' && isCoach();
-  if (coach) {
-    _rdvBuildCoachView().then(el => { root.innerHTML = ''; root.appendChild(el); });
-  } else {
-    _rdvBuildStudentView().then(el => { root.innerHTML = ''; root.appendChild(el); });
-  }
+  const key = coach
+    ? 'coach:' + (typeof myProfile === 'function' && myProfile() ? myProfile().id : '')
+    : 'student:' + _currentCoachId;
+  // Same view already on screen (tab re-entry, realtime event): refresh in place,
+  // no "Chargement…" flash and no scroll jump
+  const cur = root.firstElementChild;
+  if (cur && cur._rdvKey === key && cur._refresh) { cur._refresh(); return; }
+  root.innerHTML = '<p style="color:#555;padding:24px;text-align:center">Chargement…</p>';
+  const build = coach ? _rdvBuildCoachView : _rdvBuildStudentView;
+  build().then(el => { el._rdvKey = key; root.innerHTML = ''; root.appendChild(el); });
 }
 
 function _rdvDayChips(onSelect) {
@@ -4677,207 +4774,203 @@ function _rdvDayChips(onSelect) {
   return wrap;
 }
 
-// ── Coach view ────────────────────────────────────────────────
+// ── Coach view (30-min cells; a 1 h booking covers two cells) ─
 
 async function _rdvBuildCoachView() {
   const coachId = typeof myProfile === 'function' && myProfile() ? myProfile().id : null;
   const container = document.createElement('div');
   container.className = 'rdv-container';
-
-  const title = document.createElement('div');
-  title.className = 'rdv-title';
-  title.innerHTML = '📅 <strong>Rendez-Vous Coaching</strong>';
+  let refreshSeq = 0;
 
   const refresh = async () => {
-    container.innerHTML = '';
-    container.appendChild(title);
+    const seq = ++refreshSeq;
+    const day = _rdvDay;
 
-    // Action bar: open full week + booking count
+    let slots, bookings;
+    try {
+      [slots, bookings] = await Promise.all([_rdvLoadSlots(coachId), _rdvLoadBookings(coachId)]);
+    } catch (e) {
+      if (seq !== refreshSeq) return;
+      container._rdvSig = null;
+      _rdvSwap(container, [_rdvTitle(), _rdvErrorMsg(e.message)]);
+      return;
+    }
+    if (seq !== refreshSeq) return;           // a newer refresh is in flight
+    const sig = JSON.stringify([day, _rdvById(slots), _rdvById(bookings)]);
+    if (sig === container._rdvSig) return;    // nothing changed: leave the DOM alone
+    container._rdvSig = sig;
+
     const actionBar = document.createElement('div');
     actionBar.style.cssText = 'display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;';
-
     const btnOpenWeek = document.createElement('button');
     btnOpenWeek.className = 'btn-secondary';
     btnOpenWeek.style.cssText = 'font-size:13px;padding:8px 14px;';
-    btnOpenWeek.textContent = '🗓 Ouvrir toute la semaine (8h–20h)';
-    btnOpenWeek.onclick = async () => {
-      btnOpenWeek.disabled = true;
-      btnOpenWeek.textContent = 'Ouverture…';
-      await _rdvOpenDefaultWeek(coachId);
-      refresh();
-    };
+    btnOpenWeek.textContent = '🗓 Ouvrir toute la semaine (8h–21h)';
+    btnOpenWeek.onclick = () => _rdvRun(() => _rdvOpenDefaultWeek(coachId), refresh);
     actionBar.appendChild(btnOpenWeek);
-
-    const [slots, bookings] = await Promise.all([
-      _rdvLoadSlots(coachId),
-      _rdvLoadBookings(coachId),
-    ]);
 
     const countBadge = document.createElement('span');
     countBadge.style.cssText = 'color:#8A7F6E;font-size:12px;';
     countBadge.textContent = `${bookings.length} réservation${bookings.length !== 1 ? 's' : ''} cette semaine`;
     actionBar.appendChild(countBadge);
-    container.appendChild(actionBar);
 
-    container.appendChild(_rdvDayChips(refresh));
-
-    // "Close day" button
     const btnCloseDay = document.createElement('button');
     btnCloseDay.className = 'btn-secondary';
     btnCloseDay.style.cssText = 'font-size:12px;padding:6px 12px;margin-bottom:12px;color:#FF5050;border-color:rgba(255,80,80,0.4);';
-    btnCloseDay.textContent = `Fermer tous les créneaux — ${_rdvDay}`;
-    btnCloseDay.onclick = async () => {
-      if (confirm(`Fermer tous les créneaux du ${_rdvDay} ?`)) {
-        await _rdvCloseDay(coachId, _rdvDay);
-        refresh();
-      }
+    btnCloseDay.textContent = `Fermer tous les créneaux — ${day}`;
+    btnCloseDay.onclick = () => {
+      if (confirm(`Fermer tous les créneaux du ${day} ?`)) _rdvRun(() => _rdvCloseDay(coachId, day), refresh);
     };
-    container.appendChild(btnCloseDay);
 
-    const slotMap = {};
-    slots.forEach(s => { slotMap[s.day_label + '_' + s.hour] = s; });
-    const bookMap = {};
-    bookings.forEach(b => { bookMap[b.day_label + '_' + b.hour] = b; });
+    const openCells = {};   // start_min -> availability row id
+    slots.filter(s => s.day_label === day).forEach(s => { openCells[s.start_min] = s.id; });
+    const covered = {};     // half-hour -> booking it belongs to
+    bookings.filter(b => b.day_label === day).forEach(b => {
+      covered[b.start_min] = { b, first: true };
+      covered[b.start_min + RDV_STEP] = { b, first: false };
+    });
 
     const grid = document.createElement('div');
     grid.className = 'rdv-grid';
-
-    for (let hr = 8; hr <= 20; hr++) {
-      const key = _rdvDay + '_' + hr;
-      const slot = slotMap[key];
-      const booking = bookMap[key];
-      const isOpen = !!slot;
-
-      let studentName = '';
-      if (booking) {
-        const prof = booking.student_profiles && booking.student_profiles.profiles;
-        studentName = (prof && prof.full_name) ? prof.full_name : 'Étudiant';
-      }
-
-      const hrEnd = hr + 1;
-      const timeLabel = `${String(hr).padStart(2,'0')}:00 → ${String(hrEnd).padStart(2,'0')}:00`;
-
-      let coachSlotClass = 'rdv-slot';
-      if (booking) coachSlotClass += ' rdv-slot-booked';
-      else if (isOpen) coachSlotClass += ' rdv-slot-open';
-
+    RDV_CELLS.forEach(m => {
+      const cov = covered[m];
       const cell = document.createElement('div');
-      cell.className = coachSlotClass;
-      cell.innerHTML = `<span class="rdv-slot-time">${timeLabel}</span>
-        <span class="rdv-slot-status">${booking ? '👤 ' + studentName : isOpen ? 'Disponible' : '+ Ouvrir'}</span>`;
+      const time = document.createElement('span');
+      time.className = 'rdv-slot-time';
+      time.textContent = rdvFmt(m);
+      const status = document.createElement('span');
+      status.className = 'rdv-slot-status';
+      cell.append(time, status);
 
-      cell.onclick = async () => {
-        cell.style.opacity = '0.5';
-        cell.style.pointerEvents = 'none';
-        if (booking) {
-          if (confirm(`Annuler la réservation de ${studentName} ?`)) {
-            await _rdvCancelBooking(booking.id);
+      if (cov) {
+        const prof = cov.b.student_profiles && cov.b.student_profiles.profiles;
+        const name = (prof && prof.full_name) || 'Étudiant';
+        cell.className = 'rdv-slot rdv-slot-booked';
+        status.textContent = cov.first ? '👤 ' + name : '(suite)';
+        cell.onclick = () => {
+          if (confirm(`Annuler la réservation de ${name} (${rdvLabel(cov.b.start_min)}) ?`)) {
+            _rdvRun(() => _rdvCancelBooking(cov.b.id), refresh);
           }
-        } else {
-          await _rdvToggleSlot(coachId, _rdvDay, hr, isOpen, slot && slot.id);
-        }
-        refresh();
-      };
-      grid.appendChild(cell);
-    }
-    container.appendChild(grid);
-  };
-
-  await refresh();
-  return container;
-}
-
-// ── Student view ──────────────────────────────────────────────
-
-async function _rdvBuildStudentView() {
-  const container = document.createElement('div');
-  container.className = 'rdv-container';
-
-  const title = document.createElement('div');
-  title.className = 'rdv-title';
-  title.innerHTML = '📅 <strong>Rendez-Vous Coaching</strong>';
-
-  const refresh = async () => {
-    // Read dynamically each refresh to avoid stale closure if view built before auth completed
-    const studentId = typeof activeStudentId === 'function' ? activeStudentId() : null;
-    const coachId   = _currentCoachId;
-
-    container.innerHTML = '';
-    container.appendChild(title);
-    container.appendChild(_rdvDayChips(refresh));
-
-    if (!coachId) {
-      const msg = document.createElement('p');
-      msg.className = 'rdv-empty';
-      msg.textContent = 'Impossible de charger les créneaux (coach non identifié).';
-      container.appendChild(msg);
-      return;
-    }
-
-    const [slots, bookings] = await Promise.all([
-      _rdvLoadSlots(coachId),
-      _rdvLoadBookings(coachId),
-    ]);
-
-    const openSlots = slots.filter(s => s.day_label === _rdvDay);
-    const bookMap = {};
-    bookings.forEach(b => { bookMap[b.day_label + '_' + b.hour] = b; });
-
-    if (!openSlots.length) {
-      const empty = document.createElement('p');
-      empty.className = 'rdv-empty';
-      empty.textContent = 'Aucun créneau disponible ce jour.';
-      container.appendChild(empty);
-      return;
-    }
-
-    openSlots.sort((a, b) => a.hour - b.hour);
-    const grid = document.createElement('div');
-    grid.className = 'rdv-grid';
-
-    openSlots.forEach(slot => {
-      const key = slot.day_label + '_' + slot.hour;
-      const booking = bookMap[key] || null;
-      const isMine  = booking && booking.student_id === studentId;
-      const isBooked = !!booking;
-
-      const hrEnd = slot.hour + 1;
-      const timeLabel = `${String(slot.hour).padStart(2,'0')}:00 → ${String(hrEnd).padStart(2,'0')}:00`;
-
-      let slotClass = 'rdv-slot';
-      if (isMine) slotClass += ' rdv-slot-mine';
-      else if (isBooked) slotClass += ' rdv-slot-unavailable';
-      else slotClass += ' rdv-slot-open';
-
-      const cell = document.createElement('div');
-      cell.className = slotClass;
-      cell.innerHTML = `<span class="rdv-slot-time">${timeLabel}</span>
-        <span class="rdv-slot-status">${isMine ? '✅ Votre séance' : isBooked ? '🔒 Indisponible' : 'Disponible — Réserver'}</span>`;
-
-      if (!isBooked) {
-        cell.onclick = async () => {
-          cell.style.opacity = '0.5';
-          cell.style.pointerEvents = 'none';
-          try {
-            await _rdvBookSlot(coachId, studentId, slot.day_label, slot.hour);
-          } catch (e) {
-            alert(e.message);
-          }
-          refresh();
         };
-      } else if (isMine) {
+      } else {
+        // Open/close in place (optimistic): no re-render, so the page does not move
+        const paint = open => {
+          cell.className = open ? 'rdv-slot rdv-slot-open' : 'rdv-slot';
+          status.textContent = open ? 'Disponible' : '+ Ouvrir';
+        };
+        paint(openCells[m] !== undefined);
         cell.onclick = async () => {
-          if (confirm('Annuler votre réservation ?')) {
-            await _rdvCancelBooking(booking.id);
-            refresh();
+          if (cell.dataset.busy) return;
+          cell.dataset.busy = '1';
+          const oldId = openCells[m];
+          const wasOpen = oldId !== undefined;
+          paint(!wasOpen);
+          try {
+            if (wasOpen) { await _rdvDeleteCell(oldId); delete openCells[m]; }
+            else { openCells[m] = await _rdvInsertCell(coachId, day, m); }
+          } catch (e) {
+            paint(wasOpen);
+            if (e.code === '23505') refresh(); else alert(e.message);
+          } finally {
+            delete cell.dataset.busy;
+            container._rdvSig = null;         // next refresh repaints from server data
           }
         };
       }
       grid.appendChild(cell);
     });
-    container.appendChild(grid);
+
+    _rdvSwap(container, [_rdvTitle(), actionBar, _rdvDayChips(refresh), btnCloseDay, grid]);
   };
 
+  container._refresh = refresh;
+  await refresh();
+  return container;
+}
+
+// ── Student view (list of 1 h sessions every 30 min) ──────────
+
+async function _rdvBuildStudentView() {
+  const container = document.createElement('div');
+  container.className = 'rdv-container';
+  let refreshSeq = 0;
+
+  const message = (text, error) => {
+    const p = document.createElement('p');
+    p.className = 'rdv-empty';
+    p.textContent = error ? 'Erreur : ' + text : text;
+    return p;
+  };
+
+  const refresh = async () => {
+    const seq = ++refreshSeq;
+    const day = _rdvDay;
+    const head = () => [_rdvTitle(), _rdvDayChips(refresh)];
+
+    // Read the coach at each refresh (the view can be built before auth completes)
+    const coachId = _currentCoachId;
+    if (!coachId) {
+      container._rdvSig = null;
+      _rdvSwap(container, [...head(), message('Impossible de charger les créneaux (coach non identifié).')]);
+      return;
+    }
+
+    let slots, taken, mine;
+    try {
+      [slots, taken, mine] = await Promise.all([_rdvLoadSlots(coachId), _rdvLoadTaken(), _rdvLoadMyBookings()]);
+    } catch (e) {
+      if (seq !== refreshSeq) return;
+      container._rdvSig = null;
+      _rdvSwap(container, [...head(), message(e.message, true)]);
+      return;
+    }
+    if (seq !== refreshSeq) return;
+    const sig = JSON.stringify([day, _rdvById(slots), taken.map(t => t.day_label + t.start_min).sort(), _rdvById(mine)]);
+    if (sig === container._rdvSig) return;
+    container._rdvSig = sig;
+
+    const starts = rdvStartsForDay(
+      slots.filter(s => s.day_label === day).map(s => s.start_min),
+      taken.filter(t => t.day_label === day).map(t => t.start_min),
+    );
+    if (!starts.length) {
+      _rdvSwap(container, [...head(), message('Aucun créneau disponible ce jour.')]);
+      return;
+    }
+
+    const myBk = mine.filter(b => b.day_label === day);
+    const grid = document.createElement('div');
+    grid.className = 'rdv-grid';
+    starts.forEach(s => {
+      const mineBk = myBk.find(b => b.start_min === s.start);
+      const cell = document.createElement('div');
+      const time = document.createElement('span');
+      time.className = 'rdv-slot-time';
+      time.textContent = rdvLabel(s.start);
+      const status = document.createElement('span');
+      status.className = 'rdv-slot-status';
+
+      if (mineBk) {
+        cell.className = 'rdv-slot rdv-slot-mine';
+        status.textContent = '✅ Votre séance';
+        cell.onclick = () => {
+          if (confirm('Annuler votre réservation ?')) _rdvRun(() => _rdvCancelBooking(mineBk.id, mineBk.student_id), refresh);
+        };
+      } else if (!s.available) {
+        cell.className = 'rdv-slot rdv-slot-unavailable';
+        status.textContent = '🔒 Indisponible';
+      } else {
+        cell.className = 'rdv-slot rdv-slot-open';
+        status.textContent = 'Disponible — Réserver';
+        cell.onclick = () => _rdvRun(() => _rdvBookSlot(day, s.start), refresh);
+      }
+      cell.append(time, status);
+      grid.appendChild(cell);
+    });
+    _rdvSwap(container, [...head(), grid]);
+  };
+
+  container._refresh = refresh;
   await refresh();
   return container;
 }

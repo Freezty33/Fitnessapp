@@ -1,5 +1,5 @@
 // __BUILD__ is replaced with the git short SHA at Netlify build time (see netlify.toml)
-const CACHE   = 'maxfit-v34-__BUILD__';
+const CACHE   = 'maxfit-v37-__BUILD__';
 const OFFLINE = '/offline.html';
 
 const PRECACHE = [
@@ -11,6 +11,8 @@ const PRECACHE = [
   '/state.js',
   '/auth.js',
   '/offline-sync.js',
+  '/sync-core.js',
+  '/rdv-core.js',
   '/offline.html',
   '/chart.min.js',
   '/supabase.js',
