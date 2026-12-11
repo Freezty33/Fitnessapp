@@ -12,6 +12,7 @@ const PRECACHE = [
   '/auth.js',
   '/offline-sync.js',
   '/sync-core.js',
+  '/nutrition-core.js',
   '/rdv-core.js',
   '/offline.html',
   '/chart.min.js',

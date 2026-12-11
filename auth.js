@@ -469,8 +469,10 @@ function _setupStudentSync(studentId) {
       () => { if (typeof loadStudentData === 'function') loadStudentData(studentId); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'nutrition_plans',
         filter: `student_id=eq.${studentId}` },
-      () => { if (typeof loadStudentData === 'function') loadStudentData(studentId); })
+      () => { if (typeof _onNutritionRealtime === 'function') _onNutritionRealtime(studentId); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_availability' },
+      () => { if (typeof renderRdvTab === 'function' && typeof currentTab !== 'undefined' && currentTab === 'rdv') renderRdvTab(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_hours' },
       () => { if (typeof renderRdvTab === 'function' && typeof currentTab !== 'undefined' && currentTab === 'rdv') renderRdvTab(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'rdv_bookings',
         filter: `student_id=eq.${studentId}` },
@@ -518,10 +520,19 @@ function _setupCoachSync() {
           }, 500);
         }
       })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'nutrition_plans',
+        filter: `coach_id=eq.${_myProfile.id}` },
+      (payload) => {
+        const sid = payload.new?.student_id || payload.old?.student_id;
+        if (sid && sid === _viewingStudentId && typeof _onNutritionRealtime === 'function') _onNutritionRealtime(sid);
+      })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'rdv_bookings',
         filter: `coach_id=eq.${_myProfile.id}` },
       () => { if (typeof renderRdvTab === 'function' && typeof currentTab !== 'undefined' && currentTab === 'rdv') renderRdvTab(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_availability',
+        filter: `coach_id=eq.${_myProfile.id}` },
+      () => { if (typeof renderRdvTab === 'function' && typeof currentTab !== 'undefined' && currentTab === 'rdv') renderRdvTab(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'coach_hours',
         filter: `coach_id=eq.${_myProfile.id}` },
       () => { if (typeof renderRdvTab === 'function' && typeof currentTab !== 'undefined' && currentTab === 'rdv') renderRdvTab(); })
     .subscribe();

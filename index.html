@@ -249,10 +249,10 @@
         <p>Programme nutritionnel hebdomadaire</p>
       </div>
       <div class="hero-stats">
-        <div class="stat-card"><span class="stat-num">~2100</span><span class="stat-label">kcal / jour</span></div>
-        <div class="stat-card"><span class="stat-num">~180g</span><span class="stat-label">Protéines</span></div>
-        <div class="stat-card"><span class="stat-num">~200g</span><span class="stat-label">Glucides</span></div>
-        <div class="stat-card"><span class="stat-num">~45g</span><span class="stat-label">Lipides</span></div>
+        <div class="stat-card"><span class="stat-num" id="nut-day-kcal">—</span><span class="stat-label">kcal / jour</span></div>
+        <div class="stat-card"><span class="stat-num" id="nut-day-p">—</span><span class="stat-label">Protéines</span></div>
+        <div class="stat-card"><span class="stat-num" id="nut-day-g">—</span><span class="stat-label">Glucides</span></div>
+        <div class="stat-card"><span class="stat-num" id="nut-day-l">—</span><span class="stat-label">Lipides</span></div>
       </div>
     </div>
   </section>
@@ -524,6 +524,7 @@
 <script src="auth.js"></script>
 <script src="offline-sync.js"></script>
 <script src="sync-core.js"></script>
+<script src="nutrition-core.js"></script>
 <script src="rdv-core.js"></script>
 <script src="app.js"></script>
 <script>

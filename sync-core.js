@@ -77,6 +77,15 @@ function createPlanSaveQueue({
   };
 }
 
+// Numeric reference of a free-text load: first number found ("25-35" -> 25,
+// "45/40" -> 45, "17,5" -> 17.5). null when there is none. Used for the DB
+// (charge_kg), progression chart and volume; the text itself stays as typed.
+function chargeNum(c) {
+  if (typeof c === 'number') return isFinite(c) ? c : null;
+  const m = String(c == null ? '' : c).replace(',', '.').match(/\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : null;
+}
+
 // Merge a student's exercise_log into a plan week.
 // The student's own view shows what they logged; the coach's plan must keep
 // the TARGET series/reps/charge (only the "réalisé" value is shown), otherwise
@@ -85,12 +94,14 @@ function applyLogToWeek(week, log, coach) {
   if (!coach) {
     if (log.series_done) week.series = log.series_done;
     if (log.reps_done)   week.reps   = log.reps_done;
-    if (log.charge_kg != null) week.charge = log.charge_kg;
+    // Keep a range / multi-value target ("25-35") when its reference value
+    // already matches what was logged; only replace it if the load differs.
+    if (log.charge_kg != null && chargeNum(week.charge) !== Number(log.charge_kg)) week.charge = log.charge_kg;
   }
   week.done = log.completed ? (log.done_value || week.done || '') : '';
   return week;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { createPlanSaveQueue, applyLogToWeek };
+  module.exports = { createPlanSaveQueue, applyLogToWeek, chargeNum };
 }
