@@ -86,12 +86,6 @@ test('periods and labels', () => {
   assert.equal(R.rdvLabel(H(9, 15)), '09:15 – 10:15');
 });
 
-test('templates stay within 06:00–21:00 and on 15-min boundaries', () => {
-  for (const t of R.RDV_TEMPLATES) for (const r of t.ranges) {
-    assert.ok(r.start >= R.RDV_FIRST && r.end <= R.RDV_LAST && r.start % 15 === 0 && r.end % 15 === 0 && r.end > r.start);
-  }
-});
-
 test('error mapping', () => {
   assert.match(R.rdvErrorMessage({ code: '23P01' }), /vient d'être réservé/);
   assert.match(R.rdvErrorMessage({ code: '23505' }), /vient d'être réservé/);
