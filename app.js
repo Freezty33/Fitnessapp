@@ -4869,6 +4869,15 @@ async function _rdvBookSlot(day, startMin) {
   if (error) throw new Error(rdvErrorMessage(error));
 }
 
+// Coach: cancel every booking of one weekday (day) or of the whole week (day = null).
+// RLS "coach manages own bookings" restricts the delete to the coach's own rows.
+async function _rdvCancelDayBookings(coachId, day) {
+  let q = sb.from('rdv_bookings').delete().eq('coach_id', coachId);
+  if (day) q = q.eq('day_label', day);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
+}
+
 async function _rdvCancelBooking(bookingId, studentId = null) {
   let q = sb.from('rdv_bookings').delete().eq('id', bookingId);
   if (studentId) q = q.eq('student_id', studentId);
@@ -4987,7 +4996,7 @@ async function _rdvBuildCoachView() {
 
     let ranges = _rdvRangesOf(hours, day);    // local copy, updated optimistically
 
-    // ── top bar: zoom + templates ──
+    // ── top bar: zoom ──
     const topBar = document.createElement('div');
     topBar.className = 'rdv-topbar';
     const zoomWrap = document.createElement('div');
@@ -5006,30 +5015,30 @@ async function _rdvBuildCoachView() {
 
     const tools = document.createElement('div');
     tools.className = 'rdv-tools';
-    const tplSel = document.createElement('select');
-    tplSel.className = 'rdv-tpl';
-    tplSel.innerHTML = '<option value="">Modèles de semaine…</option>' +
-      RDV_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('');
-    tplSel.onchange = () => {
-      const t = RDV_TEMPLATES.find(x => x.id === tplSel.value);
-      tplSel.value = '';
-      if (!t) return;
-      if (!confirm(`Appliquer « ${t.label} » ? Les horaires de ${t.days.join(', ')} seront remplacés (les réservations existantes ne sont pas annulées).`)) return;
-      _rdvRun(async () => { for (const d of t.days) await _rdvSetDay(d, t.ranges.map(r => ({ start: r.start, end: r.end }))); }, () => { container._rdvSig = null; refresh(); });
-    };
-    const copyBtn = _rdvBtn(`Copier ${day} vers…`, 'btn-secondary rdv-tool-btn', () => {
-      const ans = prompt(`Copier les horaires du ${day} vers quels jours ? (ex : Mar,Mer,Jeu)`, RDV_DAYS.filter(d => d !== day).slice(0, 4).join(','));
-      if (!ans) return;
-      const targets = ans.split(/[\s,;]+/).map(s => s.trim()).filter(s => RDV_DAYS.includes(s) && s !== day);
-      if (!targets.length) { alert('Aucun jour valide.'); return; }
-      const copy = ranges.map(r => ({ start: r.start, end: r.end }));
-      _rdvRun(async () => { for (const d of targets) await _rdvSetDay(d, copy); }, () => { container._rdvSig = null; refresh(); });
-    });
+    const dayBookings = bookings.filter(b => b.day_label === day);
     const closeDayBtn = _rdvBtn(`Fermer ${day}`, 'btn-secondary rdv-tool-btn rdv-danger', () => {
-      if (!confirm(`Fermer tous les créneaux du ${day} ?`)) return;
-      _rdvRun(() => _rdvSetDay(day, []), () => { container._rdvSig = null; refresh(); });
+      const n = dayBookings.length;
+      const msg = n
+        ? `Fermer le ${day} ? Les horaires seront supprimés et ${n === 1 ? '1 rendez-vous pris ce jour-là sera annulé' : n + ' rendez-vous pris ce jour-là seront annulés'}.`
+        : `Fermer le ${day} ? Tous les horaires de ce jour seront supprimés.`;
+      if (!confirm(msg)) return;
+      _rdvRun(async () => {
+        await _rdvCancelDayBookings(coachId, day);
+        await _rdvSetDay(day, []);
+      }, () => { container._rdvSig = null; refresh(); });
     });
-    tools.append(tplSel, copyBtn, closeDayBtn);
+    const resetWeekBtn = _rdvBtn('Réinitialiser la semaine', 'btn-secondary rdv-tool-btn rdv-danger', () => {
+      const n = bookings.length;
+      const msg = n
+        ? `Réinitialiser toute la semaine ? Tous les horaires seront supprimés et ${n === 1 ? '1 rendez-vous pris sera annulé' : n + ' rendez-vous pris seront annulés'}.`
+        : 'Réinitialiser toute la semaine ? Tous les horaires seront supprimés.';
+      if (!confirm(msg)) return;
+      _rdvRun(async () => {
+        await _rdvCancelDayBookings(coachId, null);
+        for (const d of RDV_DAYS) await _rdvSetDay(d, []);
+      }, () => { sel = null; pending = false; container._rdvSig = null; refresh(); });
+    });
+    tools.append(closeDayBtn, resetWeekBtn);
 
     // ── selection action bar (updated in place) ──
     const actionBar = document.createElement('div');

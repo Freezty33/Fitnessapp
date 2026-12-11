@@ -3671,7 +3671,6 @@ body {
 .rdv-zoom-btn.active { background:var(--accent); color:#0D0B09; border-color:var(--accent); }
 .rdv-count { color:#8A7F6E; font-size:12px; }
 .rdv-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-.rdv-tpl { background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:13px; }
 .rdv-tool-btn { font-size:12px; padding:7px 12px; }
 .rdv-danger { color:#FF5050; border-color:rgba(255,80,80,0.4); }
 .rdv-actionbar { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:10px; flex-wrap:wrap;

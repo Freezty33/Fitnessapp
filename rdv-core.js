@@ -75,12 +75,6 @@ function rdvPeriod(start) {
 }
 
 // Week templates: [{days:[...], ranges:[{start,end}]}]
-const RDV_TEMPLATES = [
-  { id: 'wk-day',  label: 'Lun–Ven 9h–12h + 14h–18h', days: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven'], ranges: [{ start: 540, end: 720 }, { start: 840, end: 1080 }] },
-  { id: 'wk-long', label: 'Lun–Ven 6h–21h',           days: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven'], ranges: [{ start: RDV_FIRST, end: RDV_LAST }] },
-  { id: 'all',     label: 'Toute la semaine 6h–21h',  days: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'], ranges: [{ start: RDV_FIRST, end: RDV_LAST }] },
-];
-
 function rdvFmt(min) {
   return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
 }
@@ -103,7 +97,7 @@ function rdvErrorMessage(error) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    RDV_STEP, RDV_FIRST, RDV_LAST, RDV_DURATION, RDV_TEMPLATES,
+    RDV_STEP, RDV_FIRST, RDV_LAST, RDV_DURATION,
     rdvOverlaps, rdvNormalizeRanges, rdvApplyRange, rdvIsOpen, rdvStartsForDay,
     rdvPeriod, rdvFmt, rdvLabel, rdvErrorMessage,
   };
