@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const { createPlanSaveQueue, applyLogToWeek } = createRequire(import.meta.url)('../sync-core.js');
+const { createPlanSaveQueue, applyLogToWeek, chargeNum } = createRequire(import.meta.url)('../sync-core.js');
 
 // Manual timer harness so tests are deterministic
 function fakeTimers() {
@@ -121,4 +121,22 @@ test('uncompleted log clears done', () => {
   const w = { series: 1, reps: 1, charge: 1, done: 'x' };
   applyLogToWeek(w, { completed: false }, true);
   assert.equal(w.done, '');
+});
+
+test('chargeNum: first number of a free-text load', () => {
+  assert.equal(chargeNum('25-35'), 25);
+  assert.equal(chargeNum('45/40'), 45);
+  assert.equal(chargeNum('17,5'), 17.5);
+  assert.equal(chargeNum(30), 30);
+  assert.equal(chargeNum(''), null);
+  assert.equal(chargeNum(null), null);
+  assert.equal(chargeNum('PDC'), null);
+});
+
+test('student: logged load that matches the range reference keeps the range', () => {
+  const w = { series: 4, reps: '10', charge: '25-35', done: '' };
+  applyLogToWeek(w, { charge_kg: 25, completed: false }, false);
+  assert.equal(w.charge, '25-35');
+  applyLogToWeek(w, { charge_kg: 40, completed: false }, false);
+  assert.equal(w.charge, 40);
 });

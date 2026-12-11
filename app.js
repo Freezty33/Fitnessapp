@@ -102,6 +102,7 @@ function loadProfileData() {
   measurements    = JSON.parse(localStorage.getItem(pk('measurements')) || '[]');
   const savedNut = localStorage.getItem(pk('nutData'));
   if (savedNut) nutritionData.meals = JSON.parse(savedNut);
+  nutEnsureIds(nutritionData.meals);
   currentWeek = 1; currentDay = 1; currentNutDay = 'lundi';
 }
 
@@ -129,12 +130,13 @@ function _planDirtyFor(sid) { return _planQueue.isDirty(sid); }
 // Small coach-only indicator: Modifié… / Enregistrement… / Enregistré / Échec ↻
 let _planStatusEl = null;
 let _planStatusHide = null;
-function _setPlanSaveStatus(state) {
-  if (typeof isCoach !== 'function' || !isCoach()) return;
+function _setPlanSaveStatus(state, kind) {
+  kind = kind || 'plan';
+  if (kind === 'plan' && (typeof isCoach !== 'function' || !isCoach())) return;
   if (!_planStatusEl) {
     _planStatusEl = document.createElement('div');
     _planStatusEl.id = 'plan-save-status';
-    _planStatusEl.onclick = () => { if (_planStatusEl.dataset.state === 'error') flushPendingPlanSave(); };
+    _planStatusEl.onclick = () => { if (_planStatusEl.dataset.state !== 'error') return; if (_planStatusEl.dataset.kind === 'nutrition') _flushNutrition(); else flushPendingPlanSave(); };
     document.body.appendChild(_planStatusEl);
   }
   const labels = {
@@ -145,6 +147,7 @@ function _setPlanSaveStatus(state) {
   };
   clearTimeout(_planStatusHide);
   _planStatusEl.dataset.state = state;
+  _planStatusEl.dataset.kind = kind;
   _planStatusEl.textContent = labels[state] || '';
   _planStatusEl.classList.add('show');
   if (state === 'saved') _planStatusHide = setTimeout(() => _planStatusEl.classList.remove('show'), 1800);
@@ -226,7 +229,7 @@ async function _savePlanToSupabase(studentId, snapshot) {
         tips: ex.tips || '',
         sets: ex.weeks?.[0]?.series || null,
         reps: ex.weeks?.[0]?.reps || '',
-        charge: ex.weeks?.[0]?.charge || null,
+        charge: chargeNum(ex.weeks?.[0]?.charge),
         weeks: ex.weeks || [],
         video: ytUrlFor(ex) || null,
       });
@@ -1280,7 +1283,7 @@ function _wmRender(dir) {
         <div class="wm-stat-card wm-stat-card--editable">
           <span class="wm-stat-label">CHARGE (KG)</span>
           <span class="wm-stat-val" contenteditable="true" id="wm-charge-input"
-                inputmode="decimal" oninput="_wmQueueSave('charge',this)" onblur="saveWmCharge()">${charge !== '—' ? charge : ''}</span>
+                inputmode="text" oninput="_wmQueueSave('charge',this)" onblur="saveWmCharge()">${charge !== '—' ? charge : ''}</span>
         </div>
       </div>
 
@@ -1445,7 +1448,7 @@ function _syncWmLog(force) {
     logged_date:   localDate(),
     series_done:   String(w.series || ''),
     reps_done:     String(w.reps   || ''),
-    charge_kg:     parseFloat(w.charge) || null,
+    charge_kg:     chargeNum(w.charge) || null,
     completed:     String(w.done || '').trim() !== '',  // true only if non-empty
   });
 }
@@ -2449,7 +2452,7 @@ function saveWeekField(dayId, exIdx, wIdx, field, el) {
       logged_date:   localDate(),
       series_done:   String(w.series || ''),
       reps_done:     String(w.reps   || ''),
-      charge_kg:     parseFloat(w.charge) || null,
+      charge_kg:     chargeNum(w.charge) || null,
       completed:     field === 'done' && String(w.done || '').trim() !== ''  // true only if non-empty
     });
   }
@@ -2945,7 +2948,7 @@ function _buildExerciseProgress() {
       if (!map[ex.name]) map[ex.name] = Array(weekCount).fill(null);
       (ex.weeks || []).forEach((w, i) => {
         if (i < weekCount) {
-          const v = parseFloat(w.charge);
+          const v = chargeNum(w.charge) ?? NaN;
           const isDone = w.done && String(w.done).trim() !== '' && String(w.done).trim() !== '—';
           if (!isNaN(v) && v > 0 && isDone) map[ex.name][i] = v;
         }
@@ -3010,7 +3013,8 @@ function renderMeals() {
   const grid = document.getElementById('meals-grid');
   let html = '';
   nutritionData.meals.forEach((meal, mealIdx) => {
-    const savedOpt = mealOptions[currentNutDay + '_' + meal.id] || 0;
+    if (!meal.options.length) meal.options.push({ id: nutId(), label: 'Option A', items: [] });
+    const savedOpt = _nutSelectedOpt(meal);
     const opt = meal.options[savedOpt];
     const totals = opt.items.reduce((acc, it) => ({
       p: acc.p + (it.p || 0), g: acc.g + (it.g || 0),
@@ -3028,10 +3032,10 @@ function renderMeals() {
       return `<tr class="${checked ? 'row-checked' : ''}">
         <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'food',this)">${h(String(it.food))}</td>
         <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'qty',this)">${h(String(it.qty))}</td>
-        <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'p',this)">${h(String(it.p))}g</td>
-        <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'g',this)">${h(String(it.g))}g</td>
-        <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'l',this)">${h(String(it.l))}g</td>
-        <td contenteditable="true" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'kcal',this)">${h(String(it.kcal))}</td>
+        <td contenteditable="true" inputmode="decimal" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'p',this)">${h(String(it.p))}g</td>
+        <td contenteditable="true" inputmode="decimal" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'g',this)">${h(String(it.g))}g</td>
+        <td contenteditable="true" inputmode="decimal" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'l',this)">${h(String(it.l))}g</td>
+        <td contenteditable="true" inputmode="decimal" onblur="saveNutCell(${mealIdx},${savedOpt},${itIdx},'kcal',this)">${h(String(it.kcal))}</td>
         <td class="row-check-cell">
           <button class="row-check-btn${checked ? ' checked' : ''}" onclick="toggleItemCheck('${h(currentNutDay)}',${meal.id},${itIdx})" title="Consommé">✓</button>
           <button class="row-delete-btn" onclick="deleteNutRow(${mealIdx},${savedOpt},${itIdx})" title="Supprimer">✕</button>
@@ -3059,21 +3063,26 @@ function renderMeals() {
           <span class="meal-icon" contenteditable="true" onblur="saveNutMealField(${mealIdx},'icon',this)">${h(meal.icon)}</span>
           <span class="meal-type" contenteditable="true" onblur="saveNutMealField(${mealIdx},'type',this)">${h(meal.type)}</span>
           <div class="meal-macros-mini">
-            <span>${Math.round(totals.p)}g P</span>
-            <span>${Math.round(totals.g)}g G</span>
-            <span>${Math.round(totals.l)}g L</span>
-            <span class="kcal-badge">${Math.round(totals.kcal)} kcal</span>
+            <span id="mt-p-${mealIdx}">${Math.round(totals.p)}g P</span>
+            <span id="mt-g-${mealIdx}">${Math.round(totals.g)}g G</span>
+            <span id="mt-l-${mealIdx}">${Math.round(totals.l)}g L</span>
+            <span class="kcal-badge" id="mt-kcal-${mealIdx}">${Math.round(totals.kcal)} kcal</span>
           </div>
+          <button class="meal-del-btn" onclick="deleteNutMeal(${mealIdx})" title="Supprimer le repas">✕</button>
         </div>
-        <div class="meal-options-bar">${optBtns}</div>
+        <div class="meal-options-bar">${optBtns}
+          <button class="opt-tool-btn" onclick="addNutOption(${mealIdx})" title="Ajouter une option">＋</button>
+          <button class="opt-tool-btn" onclick="renameNutOption(${mealIdx},${savedOpt})" title="Renommer l'option">✎</button>
+          ${meal.options.length > 1 ? `<button class="opt-tool-btn" onclick="deleteNutOption(${mealIdx},${savedOpt})" title="Supprimer l'option">🗑</button>` : ''}
+        </div>
         <table class="meal-table">
           <thead><tr>
-            <th contenteditable="true">Aliment</th>
-            <th contenteditable="true">Qté</th>
-            <th contenteditable="true">P</th>
-            <th contenteditable="true">G</th>
-            <th contenteditable="true">L</th>
-            <th contenteditable="true">kcal</th>
+            <th>Aliment</th>
+            <th>Qté</th>
+            <th>P</th>
+            <th>G</th>
+            <th>L</th>
+            <th>kcal</th>
             <th></th>
           </tr></thead>
           <tbody>${itemRows}</tbody>
@@ -3082,10 +3091,13 @@ function renderMeals() {
       </div>`;
   });
 
+  html += `<button class="nut-add-meal-btn" onclick="addNutMeal()">+ Ajouter un repas</button>`;
+
   // Unified shopping list — aggregate all meals for the current day
   html += _buildUnifiedShoppingHtml(currentNutDay);
 
   grid.innerHTML = html;
+  _nutRefreshTotals();
 }
 
 // Build aggregated shopping list HTML for a given day
@@ -3192,60 +3204,187 @@ function selectMealOption(day, mealId, optIdx) {
   renderMeals();
 }
 
-// Nutrition plan sync (coach edits -> nutrition_plans -> student, via realtime)
-let _nutSaveTimer = null;
+// ---- Nutrition plan sync: coach AND student edit one jsonb document per student ----
+// Optimistic concurrency on nutrition_plans.version; on conflict the remote plan is
+// re-fetched and merged three-way by id (nutrition-core.js), then the save retries.
+const _nutSync = { base: {}, version: {}, dirty: new Set(), timer: null, retry: null, inflight: false, again: false, pending: null, rt: null };
+const _nutClone = x => JSON.parse(JSON.stringify(x));
+
+function _nutTyping() {
+  const a = document.activeElement;
+  return !!(a && a.isContentEditable && a.closest && a.closest('#meals-grid'));
+}
+
 function _persistNutrition() {
   const sid = Ctx.id;
+  nutEnsureIds(nutritionData.meals);
   localStorage.setItem(pk('nutData', sid), JSON.stringify(nutritionData.meals));
-  if (!isCoach() || !sid || typeof sb === 'undefined') return;  // students keep local-only edits
-  const meals = JSON.parse(JSON.stringify(nutritionData.meals));  // snapshot at edit time
-  const coachId = myProfile().id;
-  clearTimeout(_nutSaveTimer);
-  _nutSaveTimer = setTimeout(async () => {
-    const { error } = await sb.from('nutrition_plans').upsert({
-      student_id: sid, coach_id: coachId, plan_data: { meals }, updated_at: new Date().toISOString(),
-    }, { onConflict: 'student_id' });
-    if (error) console.warn('[nutrition save]', error.message);
-  }, 800);
+  if (!sid || typeof sb === 'undefined') return;
+  _nutSync.dirty.add(sid);
+  _setPlanSaveStatus('dirty', 'nutrition');
+  clearTimeout(_nutSync.timer);
+  _nutSync.timer = setTimeout(_flushNutrition, 800);
+}
+
+async function _nutFetch(sid) {
+  const { data, error } = await sb.from('nutrition_plans').select('plan_data, version').eq('student_id', sid).maybeSingle();
+  if (error) return { error };
+  return { row: data ? { meals: (data.plan_data && data.plan_data.meals) || [], version: data.version } : null };
+}
+
+async function _nutCoachId(sid) {
+  if (isCoach()) return myProfile().id;
+  if (_currentCoachId) return _currentCoachId;
+  const { data } = await sb.from('student_profiles').select('coach_id').eq('id', sid).maybeSingle();
+  if (data) _currentCoachId = data.coach_id;
+  return data && data.coach_id;
+}
+
+// Merge a remote row into what we hold for `sid` and refresh the screen.
+// Returns false (and defers) while the user is typing in the grid.
+function _nutReconcile(sid, row) {
+  if (Ctx.id === sid && _nutTyping()) { _nutSync.pending = { sid, row }; return false; }
+  const remote = nutEnsureIds(row.meals);
+  const stored = JSON.parse(localStorage.getItem(pk('nutData', sid)) || 'null');
+  const local = Ctx.id === sid ? nutritionData.meals : stored;
+  const merged = (local && _nutSync.dirty.has(sid))
+    ? nutMergeMeals(_nutSync.base[sid] || remote, local, remote)
+    : remote;
+  _nutSync.base[sid] = _nutClone(remote);
+  _nutSync.version[sid] = row.version;
+  localStorage.setItem(pk('nutData', sid), JSON.stringify(merged));
+  if (Ctx.id === sid) { nutritionData.meals = merged; renderMeals(); }
+  return true;
+}
+
+async function _nutPush(sid) {
+  const coachId = await _nutCoachId(sid);
+  if (!coachId) return false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const local = JSON.parse(localStorage.getItem(pk('nutData', sid)) || 'null');
+    if (!local) return true;
+    const ver = _nutSync.version[sid];
+    if (ver == null) {
+      const { error } = await sb.from('nutrition_plans').insert({ student_id: sid, coach_id: coachId, plan_data: { meals: local }, version: 1 });
+      if (!error) { _nutSync.version[sid] = 1; _nutSync.base[sid] = _nutClone(local); return true; }
+      if (error.code !== '23505') { console.warn('[nutrition save]', error.message); return false; }
+    } else {
+      const { data, error } = await sb.from('nutrition_plans')
+        .update({ plan_data: { meals: local }, version: ver + 1, updated_at: new Date().toISOString() })
+        .eq('student_id', sid).eq('version', ver).select('version');
+      if (error) { console.warn('[nutrition save]', error.message); return false; }
+      if (data && data.length) { _nutSync.version[sid] = ver + 1; _nutSync.base[sid] = _nutClone(local); return true; }
+    }
+    // Conflict (someone saved first): merge their version in and retry
+    const r = await _nutFetch(sid);
+    if (r.error) return false;
+    if (!r.row) { _nutSync.version[sid] = null; continue; }
+    if (!_nutReconcile(sid, r.row)) return false;
+  }
+  return false;
+}
+
+async function _flushNutrition() {
+  clearTimeout(_nutSync.timer);
+  if (_nutSync.inflight) { _nutSync.again = true; return; }
+  if (!_nutSync.dirty.size) return;
+  _nutSync.inflight = true;
+  _setPlanSaveStatus('saving', 'nutrition');
+  let failed = false;
+  try {
+    for (const sid of [..._nutSync.dirty]) {
+      if (await _nutPush(sid)) _nutSync.dirty.delete(sid); else failed = true;
+    }
+  } catch (e) { console.warn('[nutrition save]', e); failed = true; }
+  _nutSync.inflight = false;
+  if (_nutSync.again) { _nutSync.again = false; return _flushNutrition(); }
+  _setPlanSaveStatus(failed ? 'error' : 'saved', 'nutrition');
+  clearTimeout(_nutSync.retry);
+  if (failed) _nutSync.retry = setTimeout(_flushNutrition, 15000);
 }
 
 async function _loadNutritionFromSupabase(studentId, gen) {
-  const { data: plan, error } = await sb.from('nutrition_plans').select('plan_data').eq('student_id', studentId).maybeSingle();
-  if (error || !Ctx.isCurrent(gen)) return;
-  const meals = plan && plan.plan_data && plan.plan_data.meals;
-  if (meals && meals.length) {
-    nutritionData.meals = meals;
-    localStorage.setItem(pk('nutData', studentId), JSON.stringify(meals));
-  } else if (isCoach() && nutritionData.meals.length) {
-    _persistNutrition();  // first time: publish the coach's current plan for this student
+  const r = await _nutFetch(studentId);
+  if (r.error || !Ctx.isCurrent(gen)) return;
+  if (r.row && r.row.meals.length) {
+    _nutReconcile(studentId, r.row);
+  } else {
+    _nutSync.version[studentId] = null;
+    if (isCoach() && nutritionData.meals.length) _persistNutrition();  // first time: publish the coach's current plan
+    renderMeals();
   }
-  renderMeals();
 }
 
-// Feature 3: save editable nutrition cell
+// Realtime: the other side saved. Ignore our own echo (same version).
+function _onNutritionRealtime(sid) {
+  clearTimeout(_nutSync.rt);
+  _nutSync.rt = setTimeout(async () => {
+    if (Ctx.id !== sid) return;
+    const r = await _nutFetch(sid);
+    if (r.error || !r.row || Ctx.id !== sid) return;
+    if (r.row.version === _nutSync.version[sid]) return;
+    _nutReconcile(sid, r.row);
+  }, 400);
+}
+
+// After the user leaves a cell, apply a remote change that arrived while typing.
+document.addEventListener('focusout', e => {
+  if (!_nutSync.pending || !(e.target.closest && e.target.closest('#meals-grid'))) return;
+  setTimeout(() => {
+    const p = _nutSync.pending;
+    if (!p || _nutTyping()) return;
+    _nutSync.pending = null;
+    _nutReconcile(p.sid, p.row);
+    if (_nutSync.dirty.size) _flushNutrition();
+  }, 150);
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') _flushNutrition(); });
+window.addEventListener('pagehide', () => { _flushNutrition(); });
+window.addEventListener('online', () => { if (_nutSync.dirty.size) _flushNutrition(); });
+
+// Live totals (meal headers + day stats) without re-rendering, so Tab/focus keep working
+function _nutSelectedOpt(meal) {
+  return Math.min(mealOptions[currentNutDay + '_' + meal.id] || 0, Math.max(0, meal.options.length - 1));
+}
+function _nutRefreshTotals() {
+  nutritionData.meals.forEach((meal, mi) => {
+    const t = nutTotals((meal.options[_nutSelectedOpt(meal)] || { items: [] }).items);
+    const set = (k, v) => { const el = document.getElementById('mt-' + k + '-' + mi); if (el) el.textContent = v; };
+    set('p', Math.round(t.p) + 'g P'); set('g', Math.round(t.g) + 'g G');
+    set('l', Math.round(t.l) + 'g L'); set('kcal', Math.round(t.kcal) + ' kcal');
+  });
+  const d = nutDayTotals(nutritionData.meals, _nutSelectedOpt);
+  const hero = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  hero('nut-day-kcal', d.kcal ? Math.round(d.kcal) : '—');
+  hero('nut-day-p', d.p ? Math.round(d.p) + 'g' : '—');
+  hero('nut-day-g', d.g ? Math.round(d.g) + 'g' : '—');
+  hero('nut-day-l', d.l ? Math.round(d.l) + 'g' : '—');
+}
+
+// Save an editable nutrition cell (macros are validated as numbers)
 function saveNutCell(mealIdx, optIdx, itemIdx, field, el) {
-  const raw = el.textContent.replace(/g$/, '').trim();
-  const num = parseFloat(raw);
-  const val = (field !== 'food' && field !== 'qty' && !isNaN(num)) ? num : raw;
-  nutritionData.meals[mealIdx].options[optIdx].items[itemIdx][field] = val;
+  const item = nutritionData.meals[mealIdx].options[optIdx].items[itemIdx];
+  if (field === 'food' || field === 'qty') {
+    item[field] = el.textContent.trim();
+  } else {
+    item[field] = nutParseNum(el.textContent);
+    el.textContent = item[field] + (field === 'kcal' ? '' : 'g');
+  }
   _persistNutrition();
+  _nutRefreshTotals();
 }
 
-// Feature 3: save editable meal header field (type or icon)
 function saveNutMealField(mealIdx, field, el) {
   nutritionData.meals[mealIdx][field] = el.textContent.trim();
   _persistNutrition();
 }
 
-// Add a blank food row to a meal option
 function addNutRow(mealIdx, optIdx) {
-  nutritionData.meals[mealIdx].options[optIdx].items.push({ food: '', qty: '', p: 0, g: 0, l: 0, kcal: 0 });
+  nutritionData.meals[mealIdx].options[optIdx].items.push({ id: nutId(), food: '', qty: '', p: 0, g: 0, l: 0, kcal: 0 });
   _persistNutrition();
   renderMeals();
-  // Focus the new food cell
   setTimeout(() => {
-    const tables = document.querySelectorAll('.meal-table');
-    const table = tables[mealIdx];
+    const table = document.querySelectorAll('.meal-table')[mealIdx];
     if (table) {
       const rows = table.querySelectorAll('tbody tr');
       const last = rows[rows.length - 1];
@@ -3254,9 +3393,48 @@ function addNutRow(mealIdx, optIdx) {
   }, 40);
 }
 
-// Delete a food row from a meal option
 function deleteNutRow(mealIdx, optIdx, itIdx) {
   nutritionData.meals[mealIdx].options[optIdx].items.splice(itIdx, 1);
+  _persistNutrition();
+  renderMeals();
+}
+
+// Meals and options: add / rename / delete (coach and student)
+function addNutMeal() {
+  nutritionData.meals.push({ id: Date.now(), type: 'Nouveau repas', icon: '🍽️',
+    options: [{ id: nutId(), label: 'Option A', items: [] }] });
+  _persistNutrition();
+  renderMeals();
+}
+function deleteNutMeal(mealIdx) {
+  const m = nutritionData.meals[mealIdx];
+  if (!m || !confirm('Supprimer « ' + (m.type || 'ce repas') + ' » ?')) return;
+  nutritionData.meals.splice(mealIdx, 1);
+  _persistNutrition();
+  renderMeals();
+}
+function addNutOption(mealIdx) {
+  const m = nutritionData.meals[mealIdx];
+  m.options.push({ id: nutId(), label: 'Option ' + String.fromCharCode(65 + m.options.length), items: [] });
+  mealOptions[currentNutDay + '_' + m.id] = m.options.length - 1;
+  localStorage.setItem(pk('meals'), JSON.stringify(mealOptions));
+  _persistNutrition();
+  renderMeals();
+}
+function renameNutOption(mealIdx, optIdx) {
+  const o = nutritionData.meals[mealIdx].options[optIdx];
+  const name = prompt('Nom de l\'option', o.label);
+  if (name == null || !name.trim()) return;
+  o.label = name.trim();
+  _persistNutrition();
+  renderMeals();
+}
+function deleteNutOption(mealIdx, optIdx) {
+  const m = nutritionData.meals[mealIdx];
+  if (m.options.length < 2 || !confirm('Supprimer « ' + m.options[optIdx].label + ' » ?')) return;
+  m.options.splice(optIdx, 1);
+  Object.keys(mealOptions).forEach(k => { if (k.endsWith('_' + m.id) && mealOptions[k] >= m.options.length) mealOptions[k] = 0; });
+  localStorage.setItem(pk('meals'), JSON.stringify(mealOptions));
   _persistNutrition();
   renderMeals();
 }
@@ -3747,7 +3925,7 @@ function _computeVolumeData(filterGroup) {
       (day.exercises || []).forEach(ex => {
         (ex.weeks || []).forEach((w, wIdx) => {
           if (wIdx >= weekCount) return;
-          const rawCharge = parseFloat(w.charge);
+          const rawCharge = chargeNum(w.charge) ?? NaN;
           // Bodyweight exercise (null charge): use last known bodyweight or 75kg fallback
           const studentBW = parseFloat((savedProgress.poids || []).filter(v => v != null).at(-1)) || 75;
           const charge = isNaN(rawCharge)
@@ -4638,26 +4816,15 @@ let _rdvDay = RDV_DAYS[0];
 let _currentCoachId = null; // set by loadStudentData when student signs in
 
 // ── Supabase helpers ──────────────────────────────────────────
+// Availability = a few RANGES per weekday (coach_hours), not one row per slot.
 
-const RDV_CELLS = rdvDefaultCells(8, 20);   // 08:00 … 20:30 start times
+const _rdvRangesOf = (rows, day) => rows
+  .filter(r => r.day_label === day)
+  .map(r => ({ start: r.start_min, end: r.end_min }));
 
-async function _rdvOpenDefaultWeek(coachId) {
-  const rows = [];
-  RDV_DAYS.forEach(day => RDV_CELLS.forEach(start_min => {
-    rows.push({ coach_id: coachId, day_label: day, start_min, hour: Math.floor(start_min / 60) });
-  }));
-  const { error } = await sb.from('coach_availability').upsert(rows, { onConflict: 'coach_id,day_label,start_min' });
-  if (error) throw new Error(error.message);
-}
-
-async function _rdvCloseDay(coachId, day) {
-  const { error } = await sb.from('coach_availability').delete().eq('coach_id', coachId).eq('day_label', day);
-  if (error) throw new Error(error.message);
-}
-
-async function _rdvLoadSlots(coachId) {
+async function _rdvLoadHours(coachId) {
   if (!coachId || typeof sb === 'undefined') return [];
-  const { data, error } = await sb.from('coach_availability').select('id,day_label,start_min').eq('coach_id', coachId);
+  const { data, error } = await sb.from('coach_hours').select('id,day_label,start_min,end_min').eq('coach_id', coachId);
   if (error) throw new Error(error.message);
   return data || [];
 }
@@ -4665,7 +4832,7 @@ async function _rdvLoadSlots(coachId) {
 async function _rdvLoadBookings(coachId) {
   const { data, error } = await sb
     .from('rdv_bookings')
-    .select('id,day_label,start_min,student_id,student_profiles(profiles!student_profiles_user_id_fkey(full_name))')
+    .select('id,day_label,start_min,dur_min,student_id,student_profiles(profiles!student_profiles_user_id_fkey(full_name))')
     .eq('coach_id', coachId);
   if (error) throw new Error(error.message);
   return data || [];
@@ -4673,34 +4840,32 @@ async function _rdvLoadBookings(coachId) {
 
 // Student: RLS returns only the caller's own bookings
 async function _rdvLoadMyBookings() {
-  const { data, error } = await sb.from('rdv_bookings').select('id,day_label,start_min,student_id');
+  const { data, error } = await sb.from('rdv_bookings').select('id,day_label,start_min,dur_min,student_id');
   if (error) throw new Error(error.message);
   return data || [];
 }
 
-// Student: occupied start times of the coach, without who booked them (rdv_taken_slots)
+// Student: occupied sessions of the coach, without who booked them (rdv_taken_ranges)
 async function _rdvLoadTaken() {
-  const { data, error } = await sb.rpc('rdv_taken_slots');
+  const { data, error } = await sb.rpc('rdv_taken_ranges');
   if (error) throw new Error(error.message);
   return data || [];
 }
 
-async function _rdvInsertCell(coachId, day, startMin) {
-  const { data, error } = await sb.from('coach_availability')
-    .insert({ coach_id: coachId, day_label: day, start_min: startMin, hour: Math.floor(startMin / 60) })
-    .select('id').single();
-  if (error) { const err = new Error(error.message); err.code = error.code; throw err; }
-  return data.id;
-}
-
-async function _rdvDeleteCell(slotId) {
-  const { error } = await sb.from('coach_availability').delete().eq('id', slotId);
+// Coach: open/close [from, to) on one day in ONE call (merge/split done server-side)
+async function _rdvSetRange(day, from, to, open) {
+  const { error } = await sb.rpc('set_availability', { p_day: day, p_from: from, p_to: to, p_open: open });
   if (error) throw new Error(error.message);
 }
 
-// Server derives student and coach from auth.uid() and checks both half-hours are open
+async function _rdvSetDay(day, ranges) {
+  const { error } = await sb.rpc('set_day_availability', { p_day: day, p_ranges: ranges });
+  if (error) throw new Error(error.message);
+}
+
+// Server derives student and coach from auth.uid() and checks a range contains the session
 async function _rdvBookSlot(day, startMin) {
-  const { error } = await sb.rpc('book_rdv', { p_day: day, p_start_min: startMin });
+  const { error } = await sb.rpc('book_rdv_slot', { p_day: day, p_start_min: startMin, p_dur: RDV_DURATION });
   if (error) throw new Error(rdvErrorMessage(error));
 }
 
@@ -4743,6 +4908,14 @@ function _rdvTitle() {
   return title;
 }
 
+function _rdvBtn(text, cls, onclick) {
+  const b = document.createElement('button');
+  b.className = cls;
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}
+
 // ── Entry point ───────────────────────────────────────────────
 
 function renderRdvTab() {
@@ -4774,21 +4947,33 @@ function _rdvDayChips(onSelect) {
   return wrap;
 }
 
-// ── Coach view (30-min cells; a 1 h booking covers two cells) ─
+// ── Coach view: time-proportional timeline (ranges, not slots) ─
+// Interaction: tap a start row, tap an end row (or drag with a mouse) → the
+// action bar offers "Ouvrir" / "Fermer" for that range. Bookings are blocks
+// positioned over the timeline; tap one to cancel it.
+
+const RDV_ROW_PX = { 60: 44, 30: 34, 15: 26 };
 
 async function _rdvBuildCoachView() {
   const coachId = typeof myProfile === 'function' && myProfile() ? myProfile().id : null;
   const container = document.createElement('div');
   container.className = 'rdv-container';
   let refreshSeq = 0;
+  let zoom = 30;
+  let sel = null;             // { a, b } snap-start minutes, or null
+  let pending = false;        // anchor chosen, waiting for the end tap
+  let dragging = false;
+  let onDragEnd = null;       // set by the current render
+  // One window listener per view (not per render)
+  window.addEventListener('pointerup', () => { if (dragging && onDragEnd) onDragEnd(); });
 
   const refresh = async () => {
     const seq = ++refreshSeq;
     const day = _rdvDay;
 
-    let slots, bookings;
+    let hours, bookings;
     try {
-      [slots, bookings] = await Promise.all([_rdvLoadSlots(coachId), _rdvLoadBookings(coachId)]);
+      [hours, bookings] = await Promise.all([_rdvLoadHours(coachId), _rdvLoadBookings(coachId)]);
     } catch (e) {
       if (seq !== refreshSeq) return;
       container._rdvSig = null;
@@ -4796,91 +4981,174 @@ async function _rdvBuildCoachView() {
       return;
     }
     if (seq !== refreshSeq) return;           // a newer refresh is in flight
-    const sig = JSON.stringify([day, _rdvById(slots), _rdvById(bookings)]);
+    const sig = JSON.stringify([day, zoom, _rdvById(hours), _rdvById(bookings)]);
     if (sig === container._rdvSig) return;    // nothing changed: leave the DOM alone
     container._rdvSig = sig;
 
+    let ranges = _rdvRangesOf(hours, day);    // local copy, updated optimistically
+
+    // ── top bar: zoom + templates ──
+    const topBar = document.createElement('div');
+    topBar.className = 'rdv-topbar';
+    const zoomWrap = document.createElement('div');
+    zoomWrap.className = 'rdv-zoom';
+    [60, 30, 15].forEach(z => {
+      const b = _rdvBtn(z + ' min', 'rdv-zoom-btn' + (z === zoom ? ' active' : ''), () => {
+        zoom = z; sel = null; pending = false; container._rdvSig = null; refresh();
+      });
+      zoomWrap.appendChild(b);
+    });
+    const count = document.createElement('span');
+    count.className = 'rdv-count';
+    const weekCount = bookings.length;
+    count.textContent = `${weekCount} réservation${weekCount !== 1 ? 's' : ''} / semaine`;
+    topBar.append(zoomWrap, count);
+
+    const tools = document.createElement('div');
+    tools.className = 'rdv-tools';
+    const tplSel = document.createElement('select');
+    tplSel.className = 'rdv-tpl';
+    tplSel.innerHTML = '<option value="">Modèles de semaine…</option>' +
+      RDV_TEMPLATES.map(t => `<option value="${t.id}">${t.label}</option>`).join('');
+    tplSel.onchange = () => {
+      const t = RDV_TEMPLATES.find(x => x.id === tplSel.value);
+      tplSel.value = '';
+      if (!t) return;
+      if (!confirm(`Appliquer « ${t.label} » ? Les horaires de ${t.days.join(', ')} seront remplacés (les réservations existantes ne sont pas annulées).`)) return;
+      _rdvRun(async () => { for (const d of t.days) await _rdvSetDay(d, t.ranges.map(r => ({ start: r.start, end: r.end }))); }, () => { container._rdvSig = null; refresh(); });
+    };
+    const copyBtn = _rdvBtn(`Copier ${day} vers…`, 'btn-secondary rdv-tool-btn', () => {
+      const ans = prompt(`Copier les horaires du ${day} vers quels jours ? (ex : Mar,Mer,Jeu)`, RDV_DAYS.filter(d => d !== day).slice(0, 4).join(','));
+      if (!ans) return;
+      const targets = ans.split(/[\s,;]+/).map(s => s.trim()).filter(s => RDV_DAYS.includes(s) && s !== day);
+      if (!targets.length) { alert('Aucun jour valide.'); return; }
+      const copy = ranges.map(r => ({ start: r.start, end: r.end }));
+      _rdvRun(async () => { for (const d of targets) await _rdvSetDay(d, copy); }, () => { container._rdvSig = null; refresh(); });
+    });
+    const closeDayBtn = _rdvBtn(`Fermer ${day}`, 'btn-secondary rdv-tool-btn rdv-danger', () => {
+      if (!confirm(`Fermer tous les créneaux du ${day} ?`)) return;
+      _rdvRun(() => _rdvSetDay(day, []), () => { container._rdvSig = null; refresh(); });
+    });
+    tools.append(tplSel, copyBtn, closeDayBtn);
+
+    // ── selection action bar (updated in place) ──
     const actionBar = document.createElement('div');
-    actionBar.style.cssText = 'display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;';
-    const btnOpenWeek = document.createElement('button');
-    btnOpenWeek.className = 'btn-secondary';
-    btnOpenWeek.style.cssText = 'font-size:13px;padding:8px 14px;';
-    btnOpenWeek.textContent = '🗓 Ouvrir toute la semaine (8h–21h)';
-    btnOpenWeek.onclick = () => _rdvRun(() => _rdvOpenDefaultWeek(coachId), refresh);
-    actionBar.appendChild(btnOpenWeek);
+    actionBar.className = 'rdv-actionbar';
 
-    const countBadge = document.createElement('span');
-    countBadge.style.cssText = 'color:#8A7F6E;font-size:12px;';
-    countBadge.textContent = `${bookings.length} réservation${bookings.length !== 1 ? 's' : ''} cette semaine`;
-    actionBar.appendChild(countBadge);
+    // ── timeline ──
+    const rowPx = RDV_ROW_PX[zoom];
+    const timeline = document.createElement('div');
+    timeline.className = 'rdv-timeline';
+    timeline.style.setProperty('--rdv-row', rowPx + 'px');
+    const rows = [];
+    for (let m = RDV_FIRST; m < RDV_LAST; m += zoom) {
+      const row = document.createElement('div');
+      row.className = 'rdv-row';
+      row.dataset.m = m;
+      const lab = document.createElement('span');
+      lab.className = 'rdv-row-label';
+      lab.textContent = (m % 60 === 0 || zoom <= 30 && m % 30 === 0 || zoom === 15) ? rdvFmt(m) : '';
+      if (m % 60 === 0) row.classList.add('rdv-row-hour');
+      row.appendChild(lab);
+      rows.push({ m, el: row });
+      timeline.appendChild(row);
+    }
+    const blocks = document.createElement('div');
+    blocks.className = 'rdv-blocks';
+    bookings.filter(b => b.day_label === day).forEach(b => {
+      const prof = b.student_profiles && b.student_profiles.profiles;
+      const name = (prof && prof.full_name) || 'Étudiant';
+      const dur = b.dur_min || RDV_DURATION;
+      const blk = document.createElement('div');
+      blk.className = 'rdv-block';
+      blk.style.top = ((b.start_min - RDV_FIRST) / zoom * rowPx) + 'px';
+      blk.style.height = (dur / zoom * rowPx - 2) + 'px';
+      const t = document.createElement('strong');
+      t.textContent = '👤 ' + name;
+      const sub = document.createElement('span');
+      sub.textContent = rdvLabel(b.start_min, dur);
+      blk.append(t, sub);
+      blk.onpointerdown = e => e.stopPropagation();
+      blk.onclick = () => {
+        if (confirm(`Annuler la réservation de ${name} (${rdvLabel(b.start_min, dur)}) ?`)) {
+          _rdvRun(() => _rdvCancelBooking(b.id), () => { container._rdvSig = null; refresh(); });
+        }
+      };
+      blocks.appendChild(blk);
+    });
+    timeline.appendChild(blocks);
 
-    const btnCloseDay = document.createElement('button');
-    btnCloseDay.className = 'btn-secondary';
-    btnCloseDay.style.cssText = 'font-size:12px;padding:6px 12px;margin-bottom:12px;color:#FF5050;border-color:rgba(255,80,80,0.4);';
-    btnCloseDay.textContent = `Fermer tous les créneaux — ${day}`;
-    btnCloseDay.onclick = () => {
-      if (confirm(`Fermer tous les créneaux du ${day} ?`)) _rdvRun(() => _rdvCloseDay(coachId, day), refresh);
+    const bounds = () => sel ? { from: Math.min(sel.a, sel.b), to: Math.max(sel.a, sel.b) + zoom } : null;
+
+    const paintRows = () => {
+      const bd = bounds();
+      rows.forEach(r => {
+        r.el.classList.toggle('rdv-row-open', rdvIsOpen(ranges, r.m));
+        r.el.classList.toggle('rdv-row-sel', !!bd && r.m >= bd.from && r.m < bd.to);
+      });
+    };
+    const paintBar = () => {
+      actionBar.replaceChildren();
+      const bd = bounds();
+      if (!bd) {
+        actionBar.classList.remove('rdv-actionbar-on');
+        const hint = document.createElement('span');
+        hint.className = 'rdv-hint';
+        hint.textContent = 'Touchez une heure de début puis une heure de fin pour ouvrir ou fermer une plage.';
+        actionBar.appendChild(hint);
+        return;
+      }
+      actionBar.classList.add('rdv-actionbar-on');
+      const lab = document.createElement('strong');
+      lab.textContent = `${rdvFmt(bd.from)} – ${rdvFmt(bd.to)}` + (pending ? ' (touchez la fin)' : '');
+      actionBar.appendChild(lab);
+      const apply = open => () => {
+        const { from, to } = bd;
+        const prev = ranges;
+        ranges = rdvApplyRange(ranges, from, to, open);
+        sel = null; pending = false; paintRows(); paintBar();
+        _rdvSetRange(day, from, to, open)
+          .then(() => { container._rdvSig = null; })
+          .catch(e => { ranges = prev; paintRows(); alert(e.message); container._rdvSig = null; refresh(); });
+      };
+      actionBar.append(
+        _rdvBtn('Ouvrir', 'rdv-act rdv-act-open', apply(true)),
+        _rdvBtn('Fermer', 'rdv-act rdv-act-close', apply(false)),
+        _rdvBtn('✕', 'rdv-act', () => { sel = null; pending = false; paintRows(); paintBar(); }),
+      );
     };
 
-    const openCells = {};   // start_min -> availability row id
-    slots.filter(s => s.day_label === day).forEach(s => { openCells[s.start_min] = s.id; });
-    const covered = {};     // half-hour -> booking it belongs to
-    bookings.filter(b => b.day_label === day).forEach(b => {
-      covered[b.start_min] = { b, first: true };
-      covered[b.start_min + RDV_STEP] = { b, first: false };
+    // Touch: tap start, tap end. Mouse: click-click or press-drag-release.
+    let lastType = 'touch';
+    const rowOf = el => { const r = el.closest && el.closest('.rdv-row'); return r ? +r.dataset.m : null; };
+    timeline.addEventListener('pointerdown', e => {
+      lastType = e.pointerType;
+      if (e.pointerType !== 'mouse') return;
+      const m = rowOf(e.target); if (m === null) return;
+      if (pending) { sel.b = m; pending = false; }
+      else { sel = { a: m, b: m }; dragging = true; }
+      paintRows(); paintBar();
+    });
+    timeline.addEventListener('pointerover', e => {
+      if (!dragging) return;
+      const m = rowOf(e.target); if (m === null) return;
+      sel.b = m; paintRows(); paintBar();
+    });
+    onDragEnd = () => {
+      dragging = false;
+      pending = !!sel && sel.a === sel.b;    // single click → wait for the second click
+      paintBar();
+    };
+    timeline.addEventListener('click', e => {
+      if (lastType === 'mouse') return;
+      const m = rowOf(e.target); if (m === null) return;
+      if (pending) { sel.b = m; pending = false; }
+      else { sel = { a: m, b: m }; pending = true; }
+      paintRows(); paintBar();
     });
 
-    const grid = document.createElement('div');
-    grid.className = 'rdv-grid';
-    RDV_CELLS.forEach(m => {
-      const cov = covered[m];
-      const cell = document.createElement('div');
-      const time = document.createElement('span');
-      time.className = 'rdv-slot-time';
-      time.textContent = rdvFmt(m);
-      const status = document.createElement('span');
-      status.className = 'rdv-slot-status';
-      cell.append(time, status);
-
-      if (cov) {
-        const prof = cov.b.student_profiles && cov.b.student_profiles.profiles;
-        const name = (prof && prof.full_name) || 'Étudiant';
-        cell.className = 'rdv-slot rdv-slot-booked';
-        status.textContent = cov.first ? '👤 ' + name : '(suite)';
-        cell.onclick = () => {
-          if (confirm(`Annuler la réservation de ${name} (${rdvLabel(cov.b.start_min)}) ?`)) {
-            _rdvRun(() => _rdvCancelBooking(cov.b.id), refresh);
-          }
-        };
-      } else {
-        // Open/close in place (optimistic): no re-render, so the page does not move
-        const paint = open => {
-          cell.className = open ? 'rdv-slot rdv-slot-open' : 'rdv-slot';
-          status.textContent = open ? 'Disponible' : '+ Ouvrir';
-        };
-        paint(openCells[m] !== undefined);
-        cell.onclick = async () => {
-          if (cell.dataset.busy) return;
-          cell.dataset.busy = '1';
-          const oldId = openCells[m];
-          const wasOpen = oldId !== undefined;
-          paint(!wasOpen);
-          try {
-            if (wasOpen) { await _rdvDeleteCell(oldId); delete openCells[m]; }
-            else { openCells[m] = await _rdvInsertCell(coachId, day, m); }
-          } catch (e) {
-            paint(wasOpen);
-            if (e.code === '23505') refresh(); else alert(e.message);
-          } finally {
-            delete cell.dataset.busy;
-            container._rdvSig = null;         // next refresh repaints from server data
-          }
-        };
-      }
-      grid.appendChild(cell);
-    });
-
-    _rdvSwap(container, [_rdvTitle(), actionBar, _rdvDayChips(refresh), btnCloseDay, grid]);
+    paintRows(); paintBar();
+    _rdvSwap(container, [_rdvTitle(), topBar, _rdvDayChips(() => { sel = null; pending = false; refresh(); }), tools, actionBar, timeline]);
   };
 
   container._refresh = refresh;
@@ -4888,7 +5156,7 @@ async function _rdvBuildCoachView() {
   return container;
 }
 
-// ── Student view (list of 1 h sessions every 30 min) ──────────
+// ── Student view: start times every 15 min, grouped by period ─
 
 async function _rdvBuildStudentView() {
   const container = document.createElement('div');
@@ -4915,9 +5183,9 @@ async function _rdvBuildStudentView() {
       return;
     }
 
-    let slots, taken, mine;
+    let hours, taken, mine;
     try {
-      [slots, taken, mine] = await Promise.all([_rdvLoadSlots(coachId), _rdvLoadTaken(), _rdvLoadMyBookings()]);
+      [hours, taken, mine] = await Promise.all([_rdvLoadHours(coachId), _rdvLoadTaken(), _rdvLoadMyBookings()]);
     } catch (e) {
       if (seq !== refreshSeq) return;
       container._rdvSig = null;
@@ -4925,49 +5193,55 @@ async function _rdvBuildStudentView() {
       return;
     }
     if (seq !== refreshSeq) return;
-    const sig = JSON.stringify([day, _rdvById(slots), taken.map(t => t.day_label + t.start_min).sort(), _rdvById(mine)]);
+    const sig = JSON.stringify([day, _rdvById(hours), taken.map(t => t.day_label + t.start_min + '/' + t.dur_min).sort(), _rdvById(mine)]);
     if (sig === container._rdvSig) return;
     container._rdvSig = sig;
 
-    const starts = rdvStartsForDay(
-      slots.filter(s => s.day_label === day).map(s => s.start_min),
-      taken.filter(t => t.day_label === day).map(t => t.start_min),
-    );
-    if (!starts.length) {
-      _rdvSwap(container, [...head(), message('Aucun créneau disponible ce jour.')]);
-      return;
-    }
+    const nodes = head();
+    const refreshNow = () => { container._rdvSig = null; refresh(); };
 
-    const myBk = mine.filter(b => b.day_label === day);
-    const grid = document.createElement('div');
-    grid.className = 'rdv-grid';
-    starts.forEach(s => {
-      const mineBk = myBk.find(b => b.start_min === s.start);
-      const cell = document.createElement('div');
-      const time = document.createElement('span');
-      time.className = 'rdv-slot-time';
-      time.textContent = rdvLabel(s.start);
-      const status = document.createElement('span');
-      status.className = 'rdv-slot-status';
-
-      if (mineBk) {
-        cell.className = 'rdv-slot rdv-slot-mine';
-        status.textContent = '✅ Votre séance';
-        cell.onclick = () => {
-          if (confirm('Annuler votre réservation ?')) _rdvRun(() => _rdvCancelBooking(mineBk.id, mineBk.student_id), refresh);
-        };
-      } else if (!s.available) {
-        cell.className = 'rdv-slot rdv-slot-unavailable';
-        status.textContent = '🔒 Indisponible';
-      } else {
-        cell.className = 'rdv-slot rdv-slot-open';
-        status.textContent = 'Disponible — Réserver';
-        cell.onclick = () => _rdvRun(() => _rdvBookSlot(day, s.start), refresh);
-      }
-      cell.append(time, status);
-      grid.appendChild(cell);
+    // My own sessions this day (cancelable)
+    mine.filter(b => b.day_label === day).forEach(b => {
+      const card = document.createElement('div');
+      card.className = 'rdv-mine';
+      const txt = document.createElement('span');
+      txt.textContent = '✅ Votre séance : ' + rdvLabel(b.start_min, b.dur_min || RDV_DURATION);
+      card.append(txt, _rdvBtn('Annuler', 'rdv-act rdv-act-close', () => {
+        if (confirm('Annuler votre réservation ?')) _rdvRun(() => _rdvCancelBooking(b.id, b.student_id), refreshNow);
+      }));
+      nodes.push(card);
     });
-    _rdvSwap(container, [...head(), grid]);
+
+    const starts = rdvStartsForDay(
+      _rdvRangesOf(hours, day),
+      taken.filter(t => t.day_label === day).map(t => ({ start: t.start_min, dur: t.dur_min })),
+    ).filter(s => s.available);
+
+    if (!starts.length) {
+      nodes.push(message('Aucun créneau disponible ce jour.'));
+    } else {
+      ['Matin', 'Après-midi', 'Soir'].forEach(period => {
+        const list = starts.filter(s => rdvPeriod(s.start) === period);
+        if (!list.length) return;
+        const h = document.createElement('div');
+        h.className = 'rdv-period';
+        h.textContent = period;
+        const chips = document.createElement('div');
+        chips.className = 'rdv-chips';
+        list.forEach(s => {
+          const chip = _rdvBtn(rdvFmt(s.start), 'rdv-chip', () => {
+            if (confirm(`Réserver ${day} ${rdvLabel(s.start)} ?`)) _rdvRun(() => _rdvBookSlot(day, s.start), refreshNow);
+          });
+          chips.appendChild(chip);
+        });
+        nodes.push(h, chips);
+      });
+      const note = document.createElement('p');
+      note.className = 'rdv-hint';
+      note.textContent = 'Chaque séance dure 1 h. Touchez l\'heure de début souhaitée.';
+      nodes.push(note);
+    }
+    _rdvSwap(container, nodes);
   };
 
   container._refresh = refresh;

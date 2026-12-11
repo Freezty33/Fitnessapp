@@ -415,6 +415,11 @@ create policy "public read voice"
 -- Replaces delete-then-insert with a single transaction.
 -- ============================================================
 
+create or replace function public.plan_charge_num(t text)
+returns numeric language sql immutable as $$
+  select nullif(substring(replace(coalesce(t,''), ',', '.') from '\d+(?:\.\d+)?'), '')::numeric
+$$;
+
 create or replace function public.save_student_plan(
   p_student uuid,
   p_week_count int,
@@ -442,7 +447,7 @@ begin
       e->>'tips',
       (e->>'sets')::int,
       e->>'reps',
-      (e->>'charge')::numeric,
+      public.plan_charge_num(e->>'charge'),
       (e->'weeks')::jsonb,
       e->>'video'
     from jsonb_array_elements(p_exercises) e;
