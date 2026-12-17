@@ -3371,7 +3371,7 @@ function renderMeals() {
       </div>`;
   });
 
-  html += `<button class="nut-add-meal-btn" onclick="addNutMeal()">+ Ajouter un repas</button>`;
+  if (_coachNut) html += `<button class="nut-add-meal-btn" onclick="addNutMeal()">+ Ajouter un repas</button>`;
 
   // Unified shopping list — aggregate all meals for the current day
   html += _buildUnifiedShoppingHtml(currentNutDay);
@@ -3705,6 +3705,7 @@ function deleteNutRow(mealIdx, optIdx, itIdx) {
 
 // Meals and options: add / rename / delete (coach and student)
 function addNutMeal() {
+  if (!(typeof isCoach === 'function' && isCoach())) return;   // seul le coach crée un repas
   nutritionData.meals.push({ id: Date.now(), type: 'Nouveau repas', icon: '🍽️',
     options: [{ id: nutId(), label: 'Option A', items: [] }] });
   _persistNutrition();
