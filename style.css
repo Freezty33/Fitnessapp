@@ -4804,6 +4804,11 @@ body:has(.workout-overlay) { overflow:hidden; overscroll-behavior:none; }
 }
 
 /* ===== f46 · Entraînement : pas de décalage horizontal de la page (seule la bande des jours défile en x) ===== */
-html, body { overflow-x:hidden; overscroll-behavior-x:none; max-width:100%; }
+html, body { overflow-x:hidden; overflow-x:clip; overscroll-behavior-x:none; max-width:100%; }
 #tab-training { overflow-x:clip; touch-action:pan-y; }
 #tab-training .dscroll { touch-action:pan-x pan-y; overscroll-behavior-x:contain; }
+
+/* ===== f47 · RDV élève : la barre « Réserver » reste toujours visible au-dessus du menu du bas ===== */
+.rdv-confirm { position:fixed; left:14px; right:14px; bottom:calc(76px + env(safe-area-inset-bottom)); z-index:600; }
+.rdv-confirm[hidden] { display:none; }
+#tab-rdv { padding-bottom:84px; }
