@@ -4790,3 +4790,15 @@ button.ov-avatar:focus-visible,.theme-opt:focus-visible,#login-theme-btn:focus-v
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .header-inner, .header .logo-btn, .header .logo-mark, .header .btn-logout { -webkit-font-smoothing: antialiased; }
+
+/* ===== f45 · plus aucun backdrop-filter (netteté iOS) + page séance non scrollable ===== */
+*, *::before, *::after { -webkit-backdrop-filter:none !important; backdrop-filter:none !important; }
+
+.workout-overlay { overflow:hidden; overscroll-behavior:none; touch-action:none; }
+.workout-overlay .wm-body { overflow:hidden; overscroll-behavior:none; }
+body:has(.workout-overlay) { overflow:hidden; overscroll-behavior:none; }
+/* filet de sécurité : sur un écran vraiment très court, on garde le scroll plutôt que de cacher « Repos » */
+@media (max-height:600px){
+  .workout-overlay { touch-action:auto; }
+  .workout-overlay .wm-body { overflow-y:auto; }
+}
