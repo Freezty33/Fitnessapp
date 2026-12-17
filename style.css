@@ -4783,3 +4783,10 @@ button.ov-avatar:focus-visible,.theme-opt:focus-visible,#login-theme-btn:focus-v
 #tab-graphs .bilan-history-title-row { margin-bottom:12px; }
 #tab-graphs .bilan-history-wrap .bilan-trend-card { background:var(--card2); border-color:transparent; }
 #tab-graphs .bilan-history-wrap .bilan-timeline { background:none; border:0; border-radius:0; margin-bottom:0; }
+
+/* ===== f44 · header net : fond plein, plus de backdrop-filter (flou iOS sur logo + bouton Quitter) ===== */
+.header, [data-theme] .header {
+  background: var(--bg);
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.header-inner, .header .logo-btn, .header .logo-mark, .header .btn-logout { -webkit-font-smoothing: antialiased; }
