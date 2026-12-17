@@ -4802,3 +4802,8 @@ body:has(.workout-overlay) { overflow:hidden; overscroll-behavior:none; }
   .workout-overlay { touch-action:auto; }
   .workout-overlay .wm-body { overflow-y:auto; }
 }
+
+/* ===== f46 · Entraînement : pas de décalage horizontal de la page (seule la bande des jours défile en x) ===== */
+html, body { overflow-x:hidden; overscroll-behavior-x:none; max-width:100%; }
+#tab-training { overflow-x:clip; touch-action:pan-y; }
+#tab-training .dscroll { touch-action:pan-x pan-y; overscroll-behavior-x:contain; }
