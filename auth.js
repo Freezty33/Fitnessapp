@@ -150,6 +150,9 @@ function _renderStudentSwitcher() {
     banner.textContent = current ? 'Vous consultez : ' + current.name + ' ▾' : 'Aucun étudiant — appuyez pour en ajouter ▾';
     banner.style.cursor = 'pointer';
     banner.onclick = _openStudentSheet;
+    document.body.classList.add('is-coach');
+if (typeof _syncCoachHero === 'function') _syncCoachHero();
+if (typeof renderProg === 'function') renderProg();
   }
 
   // Desktop dropdown items
@@ -211,15 +214,15 @@ function _openStudentSheet() {
   overlay.style.cssText = 'position:fixed;inset:0;z-index:99990;background:rgba(0,0,0,.6);display:flex;align-items:flex-end';
   overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
   const box = document.createElement('div');
-  box.style.cssText = 'width:100%;max-height:70vh;overflow:auto;background:var(--surface,#111);border-radius:16px 16px 0 0;padding:14px 14px calc(18px + env(safe-area-inset-bottom))';
+  box.style.cssText = 'width:100%;max-height:70vh;overflow:auto;background:var(--surface,var(--card));border-radius:16px 16px 0 0;padding:14px 14px calc(18px + env(safe-area-inset-bottom))';
   const title = document.createElement('div');
   title.textContent = 'Changer d\'étudiant';
-  title.style.cssText = 'font-weight:700;margin-bottom:10px;color:var(--accent,#C8FF00)';
+  title.style.cssText = 'font-weight:700;margin-bottom:10px;color:var(--accent,var(--accent))';
   box.appendChild(title);
   if (!_students.length) {
     const empty = document.createElement('div');
     empty.textContent = 'Aucun étudiant pour le moment. Ajoutez votre premier étudiant pour commencer.';
-    empty.style.cssText = 'color:#aaa;font-size:13px;margin-bottom:10px';
+    empty.style.cssText = 'color:var(--muted);font-size:13px;margin-bottom:10px';
     box.appendChild(empty);
   }
   _students.forEach(st => {
@@ -324,11 +327,11 @@ function _showCreateStudentModal() {
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:99999;display:flex;align-items:center;justify-content:center';
 
   const box = document.createElement('div');
-  box.style.cssText = 'background:#111;border:1px solid #222;border-radius:12px;padding:32px;width:340px;display:flex;flex-direction:column;gap:16px';
+  box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:12px;padding:32px;width:340px;display:flex;flex-direction:column;gap:16px';
 
   const title = document.createElement('h2');
   title.textContent = 'Nouvel étudiant';
-  title.style.cssText = 'color:#C8FF00;margin:0;font-size:18px';
+  title.style.cssText = 'color:var(--accent);margin:0;font-size:18px';
   box.appendChild(title);
 
   const fields = [
@@ -342,17 +345,17 @@ function _showCreateStudentModal() {
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:4px';
     const lbl = document.createElement('label');
     lbl.textContent = f.label;
-    lbl.style.cssText = 'color:#aaa;font-size:12px';
+    lbl.style.cssText = 'color:var(--muted);font-size:12px';
     const inp = document.createElement('input');
     inp.id = f.id; inp.type = f.type; inp.placeholder = f.placeholder;
-    inp.style.cssText = 'background:#1a1a1a;color:#fff;border:1px solid #333;border-radius:6px;padding:8px 10px;font-size:13px;outline:none';
+    inp.style.cssText = 'background:var(--card);color:var(--text);border:1px solid var(--muted);border-radius:6px;padding:8px 10px;font-size:13px;outline:none';
     wrap.appendChild(lbl);
     wrap.appendChild(inp);
     box.appendChild(wrap);
   });
 
   const errEl = document.createElement('p');
-  errEl.style.cssText = 'color:#ff4444;font-size:12px;margin:0;display:none';
+  errEl.style.cssText = 'color:var(--danger);font-size:12px;margin:0;display:none';
   box.appendChild(errEl);
 
   const row = document.createElement('div');
@@ -360,12 +363,12 @@ function _showCreateStudentModal() {
 
   const cancel = document.createElement('button');
   cancel.textContent = 'Annuler';
-  cancel.style.cssText = 'background:transparent;border:1px solid #333;color:#666;border-radius:6px;padding:8px 16px;font-size:13px;cursor:pointer';
+  cancel.style.cssText = 'background:transparent;border:1px solid var(--muted);color:var(--muted);border-radius:6px;padding:8px 16px;font-size:13px;cursor:pointer';
   cancel.addEventListener('click', () => overlay.remove());
 
   const submit = document.createElement('button');
   submit.textContent = 'Créer';
-  submit.style.cssText = 'background:#C8FF00;color:#000;border:none;border-radius:6px;padding:8px 20px;font-size:13px;font-weight:700;cursor:pointer';
+  submit.style.cssText = 'background:var(--accent);color:var(--on-accent);border:none;border-radius:6px;padding:8px 20px;font-size:13px;font-weight:700;cursor:pointer';
   submit.addEventListener('click', async () => {
     const name  = document.getElementById('cs-name').value.trim();
     const email = document.getElementById('cs-email').value.trim();
@@ -565,18 +568,14 @@ function showLoginScreen() {
 function _buildLoginScreen() {
   const scr = document.createElement('div');
   scr.id = 'login-screen';
-  scr.style.cssText = 'position:fixed;inset:0;background:#0a0a0a;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0';
+  scr.style.cssText = 'position:fixed;inset:0;background:var(--hero),var(--bg);background-color:var(--bg);color:var(--text);z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;padding:24px';
 
-  const title = document.createElement('h1');
-  title.style.cssText = 'color:#C8FF00;font-size:32px;font-weight:900;letter-spacing:-1px;margin-bottom:8px';
-  title.textContent = 'MAX';
-  const span = document.createElement('span');
-  span.style.color = '#fff';
-  span.textContent = ' FIT';
-  title.appendChild(span);
+  const logo = document.createElement('img');
+  logo.src = '/icons/strive-logo.png'; logo.alt = 'Strive Fitness';
+  logo.style.cssText = 'width:min(220px,58vw);height:auto;border-radius:28px;margin-bottom:18px;box-shadow:var(--shadow)';
 
   const sub = document.createElement('p');
-  sub.style.cssText = 'color:#555;font-size:13px;margin-bottom:32px';
+  sub.style.cssText = 'color:var(--muted);font-size:13px;margin-bottom:28px';
   sub.textContent = 'Plateforme de coaching';
 
   const form = document.createElement('div');
@@ -584,16 +583,16 @@ function _buildLoginScreen() {
 
   const emailIn = document.createElement('input');
   emailIn.id = 'auth-email'; emailIn.type = 'email'; emailIn.placeholder = 'Email';
-  emailIn.style.cssText = 'padding:12px 16px;border-radius:10px;border:1px solid #222;background:#111;color:#fff;font-size:15px;outline:none';
+  emailIn.style.cssText = 'padding:12px 16px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--card);color:var(--text);font-size:15px;outline:none';
 
   const pwdIn = document.createElement('input');
   pwdIn.id = 'auth-password'; pwdIn.type = 'password'; pwdIn.placeholder = 'Mot de passe';
-  pwdIn.style.cssText = 'padding:12px 16px;border-radius:10px;border:1px solid #222;background:#111;color:#fff;font-size:15px;outline:none';
+  pwdIn.style.cssText = 'padding:12px 16px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--card);color:var(--text);font-size:15px;outline:none';
 
   const btn = document.createElement('button');
   btn.id = 'auth-submit-btn';
   btn.textContent = 'Se connecter';
-  btn.style.cssText = 'padding:14px;background:#C8FF00;color:#000;font-weight:800;border:none;border-radius:10px;font-size:15px;cursor:pointer;letter-spacing:.5px';
+  btn.style.cssText = 'padding:14px;background:var(--accent);color:var(--on-accent);font-weight:800;border:none;border-radius:var(--radius-sm);font-size:15px;cursor:pointer;letter-spacing:.5px';
   btn.addEventListener('click', () => signIn(emailIn.value, pwdIn.value));
 
   form.appendChild(emailIn);
@@ -602,28 +601,35 @@ function _buildLoginScreen() {
 
   // Install guide separator
   const sep = document.createElement('p');
-  sep.style.cssText = 'color:#333;font-size:11px;margin:20px 0 8px;text-align:center;letter-spacing:.8px';
+  sep.style.cssText = 'color:var(--muted);font-size:11px;margin:20px 0 8px;text-align:center;letter-spacing:.8px';
   sep.textContent = 'INSTALLER L\'APPLICATION';
 
   const btnIos = document.createElement('button');
-  btnIos.style.cssText = 'width:100%;padding:11px;background:transparent;border:1px solid #2a2a2a;border-radius:10px;color:#888;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:border-color .2s';
+  btnIos.style.cssText = 'width:100%;padding:11px;background:transparent;border:1px solid var(--border);border-radius:10px;color:var(--muted);font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:border-color .2s';
   btnIos.innerHTML = '<span style="font-size:15px">🍎</span> Installer sur iPhone (iOS)';
-  btnIos.addEventListener('mouseover', () => btnIos.style.borderColor = '#C8FF00');
-  btnIos.addEventListener('mouseout',  () => btnIos.style.borderColor = '#2a2a2a');
+  btnIos.addEventListener('mouseover', () => btnIos.style.borderColor = 'var(--accent)');
+  btnIos.addEventListener('mouseout',  () => btnIos.style.borderColor = 'var(--border)');
   btnIos.addEventListener('click', () => _showInstallGuide('ios'));
 
   const btnAndroid = document.createElement('button');
-  btnAndroid.style.cssText = 'width:100%;padding:11px;background:transparent;border:1px solid #2a2a2a;border-radius:10px;color:#888;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:border-color .2s';
+  btnAndroid.style.cssText = 'width:100%;padding:11px;background:transparent;border:1px solid var(--border);border-radius:10px;color:var(--muted);font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:border-color .2s';
   btnAndroid.innerHTML = '<span style="font-size:15px">🤖</span> Installer sur Android';
-  btnAndroid.addEventListener('mouseover', () => btnAndroid.style.borderColor = '#C8FF00');
-  btnAndroid.addEventListener('mouseout',  () => btnAndroid.style.borderColor = '#2a2a2a');
+  btnAndroid.addEventListener('mouseover', () => btnAndroid.style.borderColor = 'var(--accent)');
+  btnAndroid.addEventListener('mouseout',  () => btnAndroid.style.borderColor = 'var(--border)');
   btnAndroid.addEventListener('click', () => _showInstallGuide('android'));
 
   form.appendChild(sep);
   form.appendChild(btnIos);
   form.appendChild(btnAndroid);
 
-  scr.appendChild(title);
+  const themeBtn = document.createElement('button');
+  themeBtn.id = 'login-theme-btn'; themeBtn.type = 'button';
+  themeBtn.setAttribute('aria-label', 'Changer le thème'); themeBtn.setAttribute('aria-haspopup', 'listbox');
+  themeBtn.textContent = '🎨';
+  themeBtn.addEventListener('click', () => { if (typeof openThemePicker === 'function') openThemePicker(); });
+  scr.appendChild(themeBtn);
+
+  scr.appendChild(logo);
   scr.appendChild(sub);
   scr.appendChild(form);
   document.body.appendChild(scr);
@@ -641,13 +647,13 @@ function _showInstallGuide(platform) {
     { icon: '🔗', title: 'Va sur le site',             desc: 'Tape maxfitness33.netlify.app dans la barre d\'adresse Safari.' },
     { icon: '📤', title: 'Appuie sur Partager',        desc: 'L\'icône carré avec une flèche ↑ en bas de l\'écran Safari.' },
     { icon: '📲', title: '"Sur l\'écran d\'accueil"',  desc: 'Fais défiler la liste des options et appuie dessus.' },
-    { icon: '✅', title: 'Appuie sur "Ajouter"',       desc: 'L\'icône Max Fit apparaît sur ton écran d\'accueil !' },
+    { icon: '✅', title: 'Appuie sur "Ajouter"',       desc: 'L\'icône Strive apparaît sur ton écran d\'accueil !' },
   ] : [
     { icon: '🌐', title: 'Ouvre Chrome',               desc: 'L\'installation fonctionne avec Chrome ou Edge.' },
     { icon: '🔗', title: 'Va sur le site',             desc: 'Tape maxfitness33.netlify.app dans la barre d\'adresse.' },
     { icon: '⋮',  title: 'Menu → "Ajouter à l\'écran"', desc: 'Appuie sur les 3 points ⋮ en haut à droite, puis "Ajouter à l\'écran d\'accueil".' },
     { icon: '📲', title: 'Confirme',                   desc: 'Appuie sur "Ajouter" dans la fenêtre qui apparaît.' },
-    { icon: '✅', title: 'C\'est installé !',           desc: 'L\'icône Max Fit apparaît sur ton écran d\'accueil !' },
+    { icon: '✅', title: 'C\'est installé !',           desc: 'L\'icône Strive apparaît sur ton écran d\'accueil !' },
   ];
 
   const overlay = document.createElement('div');
@@ -655,19 +661,19 @@ function _showInstallGuide(platform) {
   overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,0.85);backdrop-filter:blur(6px)';
 
   const box = document.createElement('div');
-  box.style.cssText = 'background:#111;border:1px solid #222;border-radius:20px;padding:28px 24px 24px;width:100%;max-width:340px;max-height:80vh;overflow-y:auto;position:relative';
+  box.style.cssText = 'background:var(--card);border:1px solid var(--border);border-radius:20px;padding:28px 24px 24px;width:100%;max-width:340px;max-height:80vh;overflow-y:auto;position:relative';
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
-  closeBtn.style.cssText = 'position:absolute;top:16px;right:16px;background:#1a1a1a;border:1px solid #333;color:#666;width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center';
+  closeBtn.style.cssText = 'position:absolute;top:16px;right:16px;background:var(--card);border:1px solid var(--muted);color:var(--muted);width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center';
   closeBtn.addEventListener('click', () => overlay.remove());
 
   const h2 = document.createElement('h2');
-  h2.style.cssText = 'color:#C8FF00;font-size:18px;font-weight:900;margin:0 0 4px;padding-right:36px';
+  h2.style.cssText = 'color:var(--accent);font-size:18px;font-weight:900;margin:0 0 4px;padding-right:36px';
   h2.textContent = isIos ? 'Installer sur iPhone' : 'Installer sur Android';
 
   const subtitle = document.createElement('p');
-  subtitle.style.cssText = 'color:#555;font-size:12px;margin:0 0 24px';
+  subtitle.style.cssText = 'color:var(--muted);font-size:12px;margin:0 0 24px';
   subtitle.textContent = isIos ? 'Via Safari — Ajouter à l\'écran d\'accueil' : 'Via Chrome — Ajouter à l\'écran d\'accueil';
 
   const stepsWrap = document.createElement('div');
@@ -678,7 +684,7 @@ function _showInstallGuide(platform) {
     row.style.cssText = 'display:flex;align-items:flex-start;gap:14px';
 
     const num = document.createElement('div');
-    num.style.cssText = 'min-width:28px;height:28px;background:#C8FF00;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:#000;flex-shrink:0;margin-top:1px';
+    num.style.cssText = 'min-width:28px;height:28px;background:var(--accent);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;color:var(--on-accent);flex-shrink:0;margin-top:1px';
     num.textContent = i + 1;
 
     const iconEl = document.createElement('div');
@@ -687,10 +693,10 @@ function _showInstallGuide(platform) {
 
     const text = document.createElement('div');
     const tTitle = document.createElement('p');
-    tTitle.style.cssText = 'color:#fff;font-size:13px;font-weight:700;margin:0 0 2px;line-height:1.4';
+    tTitle.style.cssText = 'color:var(--text);font-size:13px;font-weight:700;margin:0 0 2px;line-height:1.4';
     tTitle.textContent = s.title;
     const tDesc = document.createElement('p');
-    tDesc.style.cssText = 'color:#777;font-size:12px;margin:0;line-height:1.5';
+    tDesc.style.cssText = 'color:var(--muted);font-size:12px;margin:0;line-height:1.5';
     tDesc.textContent = s.desc;
     text.appendChild(tTitle);
     text.appendChild(tDesc);
@@ -703,7 +709,7 @@ function _showInstallGuide(platform) {
 
   const doneBtn = document.createElement('button');
   doneBtn.textContent = 'Compris !';
-  doneBtn.style.cssText = 'width:100%;padding:13px;background:#C8FF00;color:#000;font-weight:800;border:none;border-radius:10px;font-size:14px;cursor:pointer;letter-spacing:.3px';
+  doneBtn.style.cssText = 'width:100%;padding:13px;background:var(--accent);color:var(--on-accent);font-weight:800;border:none;border-radius:10px;font-size:14px;cursor:pointer;letter-spacing:.3px';
   doneBtn.addEventListener('click', () => overlay.remove());
 
   box.appendChild(closeBtn);

@@ -2,7 +2,16 @@
 // HTML ESCAPE HELPER
 // ============================================================
 function h(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// Exercice prévu pour la semaine wIdx (0-based) ? Une semaine « exclue » = séries, reps et
+// charge tous vides alors qu'une autre semaine est renseignée. Un exercice vide partout reste visible.
+function _exPlanned(ex, wIdx) {
+  const ws = (ex && ex.weeks) || [];
+  const f = x => !!x && ['series', 'reps', 'charge'].some(k => String(x[k] == null ? '' : x[k]).trim() !== '');
+  if (f(ws[wIdx])) return true;
+  return !ws.some((x, i) => i !== wIdx && f(x));
 }
 
 // ============================================================
@@ -18,6 +27,19 @@ function localDate(date = new Date()) {
 // which only act when the coach/student is currently on the 'rdv' tab.
 // ============================================================
 let currentTab = 'training';
+
+// ============================================================
+// THEME HELPERS — lisent les variables CSS du thème actif (Chart.js / canvas)
+// ============================================================
+function _tc(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888'; }
+function _tcA(name, a) {
+  const v = _tc(name);
+  let m = v.match(/^#([0-9a-f]{6})$/i);
+  if (m) { const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
+  m = v.match(/^rgba?\(([^)]+)\)/i);
+  if (m) { const p = m[1].split(',').map(s => s.trim()); return `rgba(${p[0]},${p[1]},${p[2]},${a})`; }
+  return v;
+}
 
 // ============================================================
 // PROFILES
@@ -80,8 +102,10 @@ let measurements = [];
 
 // YouTube link for an exercise: the plan value (from Supabase, what students
 // receive) wins over the coach's per-device cache.
+const _YT_SAFE = /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\//i;
 function ytUrlFor(ex) {
-  return (ex && (ex.youtube_url || savedYoutube[ex.name])) || '';
+  const u = String((ex && (ex.youtube_url || savedYoutube[ex.name])) || '').trim();
+  return _YT_SAFE.test(u) ? u : '';
 }
 
 function loadProfileData() {
@@ -182,6 +206,7 @@ function _propagateToNextWeeks(ex, wIdx, field, oldVal) {
   if (field !== 'series' && field !== 'reps' && field !== 'charge') return;
   const newVal = ex.weeks[wIdx][field];
   for (let i = wIdx + 1; i < ex.weeks.length; i++) {
+    if (!['series', 'reps', 'charge'].some(k => String(ex.weeks[i][k] == null ? '' : ex.weeks[i][k]).trim() !== '')) continue; // semaine exclue
     const cur = ex.weeks[i][field];
     if (cur === undefined || cur === '' || String(cur) === String(oldVal ?? '')) ex.weeks[i][field] = newVal;
   }
@@ -297,6 +322,9 @@ function updateKPIs() {
   document.getElementById('kpi-jours').textContent     = joursRealises;
   document.getElementById('kpi-semaines').textContent  = seminesCompletes;
   document.getElementById('kpi-exercices').textContent = totalExercicesDone;
+document.querySelectorAll('[data-kpi="jours"]').forEach(e => e.textContent = joursRealises);
+document.querySelectorAll('[data-kpi="semaines"]').forEach(e => e.textContent = seminesCompletes);
+document.querySelectorAll('[data-kpi="exercices"]').forEach(e => e.textContent = totalExercicesDone);
 }
 
 // ============================================================
@@ -307,30 +335,29 @@ const TAB_LABELS = {
   graphs:   'Graphiques',
   nutrition:'Plan Alimentaire',
   photos:   'Photos & Mesures',
+  programming: 'Programmation',
 };
 
 function showTab(tab) {
+  if (tab === 'programming' && !(typeof isCoach === 'function' && isCoach())) tab = 'training';
   currentTab = tab;
   if (_wm) _wmClose();
   document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.nav-drawer-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('tab-' + tab).classList.add('active');
-  const idx = ['training','graphs','nutrition','photos'].indexOf(tab);
-  if (idx !== -1) {
-    document.querySelectorAll('.nav-btn')[idx].classList.add('active');
-    document.querySelectorAll('.nav-drawer-btn')[idx].classList.add('active');
-  }
+  document.querySelectorAll('.nav-btn[data-tab="' + tab + '"], .nav-drawer-btn[data-tab="' + tab + '"]').forEach(b => b.classList.add('active'));
   const lbl = document.getElementById('nav-mobile-label');
   if (lbl) lbl.textContent = TAB_LABELS[tab] || tab;
   // Sync bottom tab bar
   document.querySelectorAll('.btab').forEach(b => b.classList.remove('active'));
   const btab = document.getElementById('btab-' + tab);
   if (btab) btab.classList.add('active');
-  if (tab === 'graphs') initCharts();
+  if (tab === 'graphs') { initCharts(); renderStatsKpis(); }
   if (tab === 'nutrition') renderMeals();
   if (tab === 'photos') renderPhotosTab();
   if (tab === 'rdv') renderRdvTab();
+  if (tab === 'programming') renderProg();
 }
 
 function _updateTrainingTabDot() {
@@ -339,6 +366,7 @@ function _updateTrainingTabDot() {
   const dayData = trainingData.days[currentDay] || { exercises: [] };
   const wIdx = currentWeek - 1;
   const hasIncomplete = dayData.exercises.some(ex => {
+    if (!_exPlanned(ex, wIdx)) return false;
     const w = ex.weeks && ex.weeks[wIdx];
     return !w || !String(w.done || '').trim();
   });
@@ -351,6 +379,7 @@ function _updateTrainingTabDot() {
   const dayData = trainingData.days[currentDay] || { exercises: [] };
   const wIdx = currentWeek - 1;
   const hasIncomplete = dayData.exercises.some(ex => {
+    if (!_exPlanned(ex, wIdx)) return false;
     const w = ex.weeks && ex.weeks[wIdx];
     return !w || !String(w.done || '').trim();
   });
@@ -417,11 +446,34 @@ function renderSelectors() {
   const heroSel  = document.getElementById('hero-selectors');
   const planWrap = document.getElementById('student-plan-btn-wrap');
   const coach    = typeof isCoach === 'function' && isCoach();
+  document.body.classList.toggle('is-coach', !!coach);
   if (heroSel)  heroSel.style.display  = coach ? '' : 'none';
-  if (planWrap) planWrap.style.display = coach ? 'none' : '';
+  if (planWrap) planWrap.style.display = 'none';
+  const _tt = document.getElementById('tab-training');
+  if (_tt) { _tt.classList.toggle('student-ov', !coach); _tt.classList.toggle('coach-ov', !!coach); }
+  _syncCoachHero();
+}
+
+// En-tête coach (maquette « Vue coach · Élève / Programme mensuel »)
+function _syncCoachHero() {
+  const coach = typeof isCoach === 'function' && isCoach();
+  const lbl = document.querySelector('#tab-training .hero-title-block .hero-label');
+  const h1  = document.querySelector('#tab-training .hero-title-block h1');
+  if (!lbl || !h1) return;
+  if (!coach) {
+    lbl.textContent = 'Programme Mensuel';
+    h1.innerHTML = 'Mon Plan <span class="accent">d\'Entraînement</span>';
+    return;
+  }
+  const b = document.getElementById('viewing-banner');
+  const m = b && /Vous consultez : (.*?)\s*▾?\s*$/.exec(b.textContent || '');
+  lbl.textContent = 'Vue coach' + (m && m[1] ? ' · ' + m[1].trim() : '');
+  h1.textContent = 'Programme mensuel';
 }
 
 // ── Plan overlay (student) ────────────────────────────────────
+function _dayShort(l, d) { const s = String(l || '').replace(/^\s*Jour\s*\d+\s*[—–:\-]\s*/i, '').trim(); return s || ('Jour ' + d); }
+
 function openPlanOverlay() {
   if (document.getElementById('plan-overlay')) return;
 
@@ -444,13 +496,18 @@ function openPlanOverlay() {
   const body = document.createElement('div');
   body.className = 'plan-overlay-body';
 
+  const planTitle = document.createElement('div');
+  planTitle.className = 'plan-intro';
+  planTitle.innerHTML = `<h1>Choisis ta séance</h1><p>${dayCount} jour${dayCount > 1 ? 's' : ''} par semaine · ${weekCount} semaine${weekCount > 1 ? 's' : ''}</p>`;
+  body.appendChild(planTitle);
+
   for (let w = 1; w <= weekCount; w++) {
     const weekSection = document.createElement('div');
     weekSection.className = 'plan-week-section';
 
     const weekHeader = document.createElement('div');
     weekHeader.className = 'plan-week-header';
-    weekHeader.innerHTML = `<span class="plan-week-label">Semaine ${w}</span><span class="plan-week-count">${dayCount} jour${dayCount > 1 ? 's' : ''}</span>`;
+    weekHeader.innerHTML = `<span class="plan-week-label">Semaine ${w}${w === currentWeek ? ' · en cours' : ''}</span><span class="plan-week-count">${dayCount} jour${dayCount > 1 ? 's' : ''}</span>`;
     weekSection.appendChild(weekHeader);
 
     const row = document.createElement('div');
@@ -459,9 +516,10 @@ function openPlanOverlay() {
     for (let d = 1; d <= dayCount; d++) {
       const dayData   = trainingData.days[d] || {};
       const label     = dayData.label || `Jour ${d}`;
-      const exCount   = (dayData.exercises || []).length;
       const wIdx      = w - 1;
+      const exCount   = (dayData.exercises || []).filter(ex => _exPlanned(ex, wIdx)).length;
       const doneCount = (dayData.exercises || []).filter(ex => {
+        if (!_exPlanned(ex, wIdx)) return false;
         const wd = ex.weeks && ex.weeks[wIdx];
         return wd && String(wd.done || '').trim();
       }).length;
@@ -478,7 +536,7 @@ function openPlanOverlay() {
       card.innerHTML = `
         ${dayIconHtml}
         <span class="plan-day-sub">Jour ${d}</span>
-        <span class="plan-day-name">${h(label)}</span>
+        <span class="plan-day-name">${h(_dayShort(label, d))}</span>
         <span class="plan-day-meta">${isCompleted ? `✓ Complété` : `${exCount} exercice${exCount !== 1 ? 's' : ''}${doneCount > 0 ? ` · ${doneCount}✓` : ''}`}</span>`;
       card.addEventListener('click', () => {
         currentDay  = d;
@@ -527,6 +585,46 @@ function closePlanOverlay() {
   overlay.addEventListener('transitionend', () => overlay.remove(), { once: true });
 }
 
+function showCorpsTab(k) {
+  const tab = document.getElementById('tab-photos');
+  if (!tab) return;
+  tab.dataset.ctab = k;
+  const order = ['photos', 'compare', 'meas', 'hist'];
+  document.querySelectorAll('#corps-seg button').forEach((b, i) => b.classList.toggle('active', order[i] === k));
+  if (k === 'compare' && typeof renderComparison === 'function') renderComparison();
+  setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
+}
+
+function renderStatsKpis() {
+  const el = document.getElementById('stats-kpis');
+  if (!el) return;
+  // 1. plus forte progression de charge
+  let best = null;
+  const prog = _buildExerciseProgress();
+  Object.keys(prog).forEach(n => {
+    const v = prog[n].filter(x => x != null);
+    if (v.length > 1) { const d = v[v.length - 1] - v[0]; if (!best || d > best.d) best = { n, d, last: v[v.length - 1] }; }
+  });
+  // 2. volume : dernière semaine vs précédente
+  const vol = _computeVolumeData('all');
+  const tot = vol.labels.map((_, i) => vol.datasets.reduce((s, ds) => s + (ds.data[i] || 0), 0)).filter(x => x > 0);
+  let volTxt = '—', volSub = 'Volume';
+  if (tot.length) {
+    volTxt = Math.round(tot[tot.length - 1] / 1000 * 10) / 10 + ' t';
+    if (tot.length > 1 && tot[tot.length - 2]) {
+      const pc = Math.round((tot[tot.length - 1] / tot[tot.length - 2] - 1) * 100);
+      volSub = 'Volume · ' + (pc >= 0 ? '+' : '') + pc + ' %';
+    }
+  }
+  // 3. note moyenne
+  const rs = Object.values(workoutFeedback || {}).map(f => f && f.rating).filter(r => r > 0);
+  const avg = rs.length ? (rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1) : '—';
+  el.innerHTML = `
+    <div><b>${best ? (best.d >= 0 ? '+' : '') + Math.round(best.d * 10) / 10 + ' kg' : '—'}</b><span>${best ? h(best.n) : 'Meilleure progression'}</span></div>
+    <div><b>${volTxt}</b><span>${volSub}</span></div>
+    <div><b>${avg}${avg !== '—' ? ' ★' : ''}</b><span>Note moyenne</span></div>`;
+}
+
 function selectWeek(w, btn) {
   currentWeek = w;
   currentViewingExtra = false;
@@ -568,9 +666,10 @@ function repeatTraining(sourceDay) {
 }
 
 // Coach using the installed phone app (<=480px) on a student's plan: editable fields
+// Désormais désactivé : l'édition des exercices se fait dans l'onglet Programmation,
+// l'onglet Entraînement affiche au coach exactement le même rendu que l'élève.
 function _isCoachMobile() {
-  return typeof isCoach === 'function' && isCoach() && window.innerWidth <= 480 &&
-         typeof activeStudentId === 'function' && !!activeStudentId();
+  return false;
 }
 
 function _wmSaveName(el) {
@@ -593,8 +692,10 @@ function _wmRefreshObjectif() {
   const w = (ex.weeks && ex.weeks[_wm.wIdx]) || {};
   const ov = document.querySelector('.wm-objectif-val');
   if (!ov) return;
-  const c = w.charge !== undefined && w.charge !== '' ? w.charge + ' kg' : '—';
-  ov.innerHTML = `${h(String(w.series || '—'))} × ${h(String(w.reps || '—'))} <span class="wm-objectif-charge">${h(c)}</span>`;
+  const c = w.charge != null && w.charge !== '' ? w.charge + ' kg' : '—';
+  ov.textContent = `${String(w.series || '—')} × ${String(w.reps || '—')}`;
+  const oc = document.querySelector('.wm-charge-card .wm-objectif-charge');
+  if (oc) oc.textContent = c.replace(/\s*kg$/i, '');
 }
 
 // Debounced save while typing (iOS contenteditable does not blur on background taps)
@@ -772,7 +873,7 @@ function _renderExtraTraining(grid) {
     const w = (ex.weeks && ex.weeks[0]) || {};
     const series = w.series !== undefined && w.series !== '' ? w.series : '—';
     const reps   = w.reps   !== undefined && w.reps   !== '' ? w.reps   : '—';
-    const charge = w.charge !== undefined && w.charge !== '' ? w.charge + ' kg' : '—';
+    const charge = w.charge != null && w.charge !== '' ? w.charge + ' kg' : '—';
     rows += `
       <div class="exercise-card" id="ex-card-extra-${i}">
         <div class="ex-top">
@@ -887,7 +988,8 @@ function removeDay() {
     renderTraining();
     return;
   }
-  if (!confirm(`Supprimer Jour ${d} et tous ses exercices ?`)) return;
+  const _nEx = ((trainingData.days[d] || {}).exercises || []).length;
+  if (!confirm(`Supprimer Jour ${d} et ses ${_nEx} exercice${_nEx > 1 ? 's' : ''} ? Les autres jours ne sont pas modifiés.`)) return;
   // Delete feedback for the removed day
   for (let w = 1; w <= weekCount; w++) _deleteFeedbackKey(`${d}_${w}`);
   // Shift feedback keys for days above d down by one
@@ -906,7 +1008,7 @@ function removeDay() {
     const sep = key.indexOf('_');
     const kd = Number(key.slice(0, sep));
     const exPart = key.slice(sep + 1);
-    if (kd === d) return;
+    if (kd === d) { _deleteVoiceFromSupabase(key); return; }
     const newKey = kd > d ? `${kd - 1}_${exPart}` : key;
     newVoice[newKey] = savedVoice[key];
   });
@@ -918,7 +1020,9 @@ function removeDay() {
     if (i === d) continue;
     const dest = i < d ? i : i - 1;
     newDays[dest] = trainingData.days[i] || { label: `Jour ${dest}`, exercises: [] };
-    newDays[dest].label = `Jour ${dest}`;
+    // on garde le nom du jour (« Jour 2 — Pectoraux ») : seul le numéro change
+    const _lb = String(newDays[dest].label || '');
+    newDays[dest].label = /^\s*Jour\s*\d+/i.test(_lb) ? _lb.replace(/^\s*Jour\s*\d+/i, `Jour ${dest}`) : (_lb || `Jour ${dest}`);
   }
   trainingData.days = newDays;
   dayCount--;
@@ -994,34 +1098,54 @@ function removeWeek() {
 // ============================================================
 let _wm = null; // { exercises, wIdx, current, overlay }
 
+function ovSelectDay(d) {
+  currentViewingExtra = false;
+  currentDay = d;
+  renderSelectors();
+  renderTraining();
+}
+function ovSelectExtra() {
+  currentViewingExtra = true;
+  renderSelectors();
+  renderTraining();
+}
+function _ovFirstName() {
+  // Coach : on salue l'élève sélectionné, pas le coach
+  if (typeof isCoach === 'function' && isCoach() && typeof _students !== 'undefined' && typeof _viewingStudentId !== 'undefined') {
+    const st = _students.find(x => x.id === _viewingStudentId);
+    return st ? String(st.name || '').trim().split(/\s+/)[0] : '';
+  }
+  const p =(typeof myProfile === 'function' && myProfile()) || {};
+  const n = String(p.full_name || '').trim().split(/\s+/)[0];
+  return n || '';
+}
+
 function _renderStudentDayOverview(grid, dayData, wIdx) {
   const exercises = dayData.exercises || [];
-  const totalExs = exercises.length;
-  const completedCount = exercises.filter(ex => {
+  const totalExs = exercises.filter(ex => _exPlanned(ex, wIdx)).length;
+  const isDoneEx = ex => {
     const w = ex.weeks && ex.weeks[wIdx];
-    return w && String(w.done || '').trim() && String(w.done || '').trim() !== '—';
-  }).length;
+    return !!(w && String(w.done || '').trim() && String(w.done || '').trim() !== '—');
+  };
+  const completedCount = exercises.filter(ex => _exPlanned(ex, wIdx) && isDoneEx(ex)).length;
   const allDone = totalExs > 0 && completedCount === totalExs;
+  const remaining = totalExs - completedCount;
+  const nextIdx = Math.max(0, exercises.findIndex(ex => _exPlanned(ex, wIdx) && !isDoneEx(ex)));
 
-  const hasVoice = exercises.some(ex => savedVoice[currentDay + '_' + ex.name]);
-
-  let rowsHtml = '';
-  exercises.forEach((ex, i) => {
+  const rowHtml = (ex, i) => {
     const w = ex.weeks && ex.weeks[wIdx] || {};
     const series = w.series !== undefined && w.series !== '' ? w.series : null;
     const reps   = w.reps   !== undefined && w.reps   !== '' ? w.reps   : null;
     const charge = w.charge !== undefined && w.charge !== '' ? w.charge : null;
-    const done   = String(w.done || '').trim();
-    const isDone = done && done !== '—';
+    const isDone = isDoneEx(ex);
     let targetParts = [];
     if (series) targetParts.push(series + ' séries');
     if (reps)   targetParts.push(reps + ' reps');
     if (charge) targetParts.push('@ ' + charge + ' kg');
     const targetLine = targetParts.join(' · ');
-    const vKey = currentDay + '_' + ex.name;
-    const hasV = !!savedVoice[vKey];
-    rowsHtml += `
-      <div class="sdo-ex-row ${isDone ? 'sdo-ex-done' : ''}" onclick="startWorkoutMode(${i})">
+    const hasV = !!savedVoice[currentDay + '_' + ex.name];
+    return `
+      <div class="sdo-ex-row xrow ${isDone ? 'sdo-ex-done' : ''}" onclick="startWorkoutMode(${i})">
         <div class="sdo-ex-num">${isDone ? '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="4,10 8,14 16,6"/></svg>' : (i + 1)}</div>
         <div class="sdo-ex-info">
           <span class="sdo-ex-name">${h(ex.name)}</span>
@@ -1029,54 +1153,85 @@ function _renderStudentDayOverview(grid, dayData, wIdx) {
         </div>
         <div class="sdo-ex-right">
           ${hasV ? '<span class="sdo-voice-chip">🎙</span>' : ''}
-          ${ytUrlFor(ex) ? `<a class="sdo-video-badge" href="${ytUrlFor(ex)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">▶</a>` : ''}
+          ${ytUrlFor(ex) ? `<a class="sdo-video-badge" href="${h(ytUrlFor(ex))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">▶</a>` : ''}
           <svg class="sdo-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9,18 15,12 9,6"/></svg>
         </div>
       </div>`;
-  });
+  };
+  let todoHtml = '', doneHtml = '';
+  exercises.forEach((ex, i) => { if (!_exPlanned(ex, wIdx)) return; if (isDoneEx(ex)) doneHtml += rowHtml(ex, i); else todoHtml += rowHtml(ex, i); });
+
+  // Rail "Cette semaine"
+  let railHtml = '';
+  for (let d = 1; d <= dayCount; d++) {
+    const dd = trainingData.days[d] || {};
+    const exs = (dd.exercises || []).filter(ex => _exPlanned(ex, wIdx));
+    const nDone = exs.filter(isDoneEx).length;
+    const full = exs.length > 0 && nDone === exs.length;
+    const act = d === currentDay && !currentViewingExtra;
+    railHtml += `<button class="dmini${act ? ' act' : ''}${full ? ' done' : ''}" onclick="ovSelectDay(${d})">
+      <span class="dmini-d">Jour ${d}</span>
+      <span class="dmini-n">${h(_dayShort(dd.label, d))}</span>
+      <span class="dmini-m">${full ? '✓ Complété' : (nDone + '/' + exs.length)}</span>
+    </button>`;
+  }
+  if (extraTrainings[currentWeek]) {
+    railHtml += `<button class="dmini extra${currentViewingExtra ? ' act' : ''}" onclick="ovSelectExtra()">
+      <span class="dmini-d">Extra</span><span class="dmini-n">Entr. supp.</span><span class="dmini-m">+</span></button>`;
+  }
 
   const progressPct = totalExs > 0 ? Math.round(completedCount / totalExs * 100) : 0;
   const fbKey = currentDay + '_' + currentWeek;
   const fb = workoutFeedback[fbKey] || {};
   const hasFeedback = fb.rating > 0 || (fb.note || '').trim() || (fb.pain || []).length;
+  const first = _ovFirstName();
+  const coachMobile = _isCoachMobile();
 
   grid.innerHTML = `
-    <div class="sdo-container">
-      <div class="sdo-hero">
+    <div class="sdo-container ov">
+      <div class="ov-greet">
+        <div>
+          <span class="ov-eyebrow">${first ? 'Bonjour ' + h(first) : 'Bonjour'}</span>
+          <h1 class="ov-h1">Aujourd'hui</h1>
+        </div>
+        <button type="button" class="ov-avatar" id="ov-avatar-btn" aria-label="Changer le thème" aria-haspopup="listbox" onclick="openThemePicker()">${h((first || 'S').charAt(0).toUpperCase())}</button>
+      </div>
+
+      <div class="sdo-hero bighero">
         <div class="sdo-hero-content">
-          <span class="sdo-week-badge">Semaine ${currentWeek}</span>
-          <h2 class="sdo-day-title"${_isCoachMobile() ? ` contenteditable="true" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveDayLabel(${currentDay},this)"` : ''}>${h(dayData.label)}</h2>
+          <span class="sdo-week-badge">Semaine ${currentWeek} · Jour ${currentDay}</span>
+          <h2 class="sdo-day-title"${coachMobile ? ` contenteditable="true" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="saveDayLabel(${currentDay},this)"` : ''}>${h(dayData.label)}</h2>
           <div class="sdo-meta">
-            <span>${totalExs} exercice${totalExs > 1 ? 's' : ''}</span>
-            ${completedCount > 0 ? `<span class="sdo-meta-dot">·</span><span>${completedCount}/${totalExs} terminés</span>` : ''}
+            <span class="kp"><b>${totalExs}</b> exercice${totalExs > 1 ? 's' : ''}</span>
+            ${totalExs > 0 ? `<span class="kp"><b>${completedCount}/${totalExs}</b> terminés</span>` : ''}
           </div>
         </div>
         ${totalExs > 0 ? `<div class="sdo-progress-ring-wrap">
-          <svg class="sdo-progress-ring" viewBox="0 0 40 40" width="40" height="40">
-            <circle cx="20" cy="20" r="16" fill="none" stroke="var(--border)" stroke-width="3"/>
-            <circle cx="20" cy="20" r="16" fill="none" stroke="var(--accent)" stroke-width="3"
-              stroke-dasharray="${Math.round(16 * 2 * Math.PI * progressPct / 100)} ${Math.round(16 * 2 * Math.PI * (100 - progressPct) / 100)}"
-              stroke-linecap="round" stroke-dashoffset="${Math.round(16 * 2 * Math.PI * 0.25)}"
-              transform="rotate(-90 20 20)"/>
-            <text x="20" y="24" text-anchor="middle" font-size="10" fill="var(--text)" font-weight="700">${progressPct}%</text>
-          </svg>
+          <div class="ringS" style="--p:${progressPct}"><span>${progressPct}%</span></div>
+        </div>` : ''}
+        ${totalExs > 0 ? `<div class="sdo-cta-wrap">
+          ${allDone
+            ? `<button class="sdo-cta sdo-cta-done" onclick="openBilanOverlay('${fbKey}')">
+                 ${hasFeedback ? 'Modifier le bilan' : 'Séance terminée — Bilan'}
+               </button>`
+            : (completedCount > 0
+                ? `<button class="sdo-cta" onclick="startWorkoutMode(${nextIdx})"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg> Continuer · ${remaining} restant${remaining > 1 ? 's' : ''}</button>`
+                : `<button class="sdo-cta" onclick="startWorkoutMode(0)"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg> Commencer la séance</button>`)
+          }
         </div>` : ''}
       </div>
 
-      ${totalExs > 0 ? `
-      <div class="sdo-exercises">${rowsHtml}</div>
-
-      <div class="sdo-cta-wrap">
-        ${allDone
-          ? `<button class="sdo-cta sdo-cta-done" onclick="openBilanOverlay('${fbKey}')">
-               ${hasFeedback ? '✏️ Modifier le bilan' : '✅ Séance terminée — Bilan'}
-             </button>`
-          : `<button class="sdo-cta" onclick="startWorkoutMode(0)">
-               <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="5,3 19,12 5,21"/></svg>
-               ${completedCount > 0 ? 'Continuer la séance' : 'Commencer la séance'}
-             </button>`
-        }
+      <div class="ov-sec">
+        <h3>Cette semaine</h3>
+        <button class="ov-link" onclick="openPlanOverlay()">Programme complet ›</button>
       </div>
+      <div class="dscroll">${railHtml}</div>
+
+      ${totalExs > 0 ? `
+      ${todoHtml ? `<div class="ov-sec"><h3>À faire</h3><span class="ov-count">${remaining}</span></div>
+      <div class="sdo-exercises">${todoHtml}</div>` : ''}
+      ${doneHtml ? `<div class="ov-sec"><h3>Terminés</h3><span class="ov-count">${completedCount}</span></div>
+      <div class="sdo-exercises sdo-exercises--done">${doneHtml}</div>` : ''}
       ` : `
       <div class="sdo-empty">
         <p>Aucun exercice pour cette journée</p>
@@ -1093,12 +1248,17 @@ function _renderStudentDayOverview(grid, dayData, wIdx) {
         ${(fb.pain||[]).length ? `<p class="bilan-summary-pain">🔴 ${fb.pain.length} zone${fb.pain.length > 1 ? 's' : ''} douloureuse${fb.pain.length > 1 ? 's' : ''}</p>` : ''}
       </div>` : ''}
 
+      <div class="ov-stats">
+        <div><b data-kpi="jours">0</b><span>jours réalisés</span></div>
+        <div><b data-kpi="semaines">0</b><span>semaines</span></div>
+        <div><b data-kpi="exercices">0</b><span>exercices</span></div>
+      </div>
+
       <div class="seance-actions">
         <button class="btn-add-exercise" onclick="addExercise()">+ Exercice</button>
         <button class="btn-download-pdf" onclick="downloadPlanPDF()" title="Télécharger le programme en PDF">⬇ PDF</button>
-        ${_isCoachMobile() ? `<button class="btn-add-exercise" onclick="repeatTraining(${currentDay})">🔁 Répéter</button>` : ''}
+        ${coachMobile ? `<button class="btn-add-exercise" onclick="repeatTraining(${currentDay})">🔁 Répéter</button>` : ''}
       </div>
-      ${typeof isCoach === 'function' && isCoach() ? `<button class="btn-delete-plan" onclick="deleteTrainingPlan()">🗑 Supprimer le plan d'entraînement</button>` : ''}
     </div>`;
 }
 
@@ -1154,8 +1314,9 @@ function _wmNext() {
   if (!_wm) return;
   saveWmDone();
   saveWmCharge();
-  if (_wm.current < _wm.exercises.length - 1) {
-    _wm.current++;
+  const _nx = _wm.exercises.findIndex((e, i) => i > _wm.current && _exPlanned(e, _wm.wIdx));
+  if (_nx >= 0) {
+    _wm.current = _nx;
     if (_wmTimerState) { clearInterval(_wmTimerState.interval); _wmTimerState = null; }
     _wmRender('next');
   }
@@ -1165,8 +1326,10 @@ function _wmPrev() {
   if (!_wm) return;
   saveWmDone();
   saveWmCharge();
-  if (_wm.current > 0) {
-    _wm.current--;
+  let _pv = -1;
+  _wm.exercises.forEach((e, i) => { if (i < _wm.current && _exPlanned(e, _wm.wIdx)) _pv = i; });
+  if (_pv >= 0) {
+    _wm.current = _pv;
     if (_wmTimerState) { clearInterval(_wmTimerState.interval); _wmTimerState = null; }
     _wmRender('prev');
   }
@@ -1177,18 +1340,20 @@ function _wmRender(dir) {
   const { exercises, wIdx, current, overlay } = _wm;
   const ex      = exercises[current];
   const w       = (ex.weeks && ex.weeks[wIdx]) || {};
-  const total   = exercises.length;
-  const isFirst = current === 0;
-  const isLast  = current === total - 1;
+  const _pl = exercises.map((e, i) => i).filter(i => i === current || _exPlanned(exercises[i], wIdx));
+  const total   = _pl.length;
+  const pos     = _pl.indexOf(current);
+  const isFirst = pos === 0;
+  const isLast  = pos === total - 1;
   const coachEdit = _isCoachMobile();
 
   const series = w.series !== undefined && w.series !== '' ? String(w.series) : '—';
   const reps   = w.reps   !== undefined && w.reps   !== '' ? String(w.reps)   : '—';
-  const charge = w.charge !== undefined && w.charge !== '' ? String(w.charge) : '—';
+  const charge = w.charge != null && w.charge !== '' ? String(w.charge) : '—';
   const chargeDisp = charge !== '—' ? charge + ' kg' : '—';
   const done   = String(w.done || '');
 
-  const progressPct = Math.round((current + 1) / total * 100);
+  const progressPct = Math.round((pos + 1) / total * 100);
 
   // Previous week hint
   let prevHint = '';
@@ -1239,12 +1404,14 @@ function _wmRender(dir) {
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
       <div class="wm-progress-wrap">
+        ${_wmSegsHtml(pos, total)}
         <div class="wm-progress-bar" style="width:${progressPct}%"></div>
       </div>
-      <span class="wm-count">${current + 1} / ${total}</span>
+      <span class="wm-count">${pos + 1} / ${total}</span>
     </div>
 
     <div class="wm-body">
+      <span class="wm-eyebrow">Exercice ${pos + 1}</span>
       <div class="wm-ex-title-row">
         <div class="wm-ex-title-text">
           <h2 class="wm-ex-name" id="wm-name-input"${coachEdit ? ` contenteditable="true" onblur="_wmSaveName(this)"` : ''}>${h(ex.name)}</h2>
@@ -1257,6 +1424,7 @@ function _wmRender(dir) {
         </button>
       </div>
 
+      <div class="wm-pills">
       ${voiceHtml || `<button class="wm-voice-add-btn" onclick="${coachEdit ? '_wmStartVoice()' : `openVoiceModal('${h(currentDay)}_${h(ex.name)}')`}">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
         Note coach
@@ -1264,14 +1432,33 @@ function _wmRender(dir) {
 
       ${coachEdit
         ? `<button class="wm-video-btn" onclick="openExerciseModal(${currentDay},${current})">${ytUrlFor(ex) ? '▶ Vidéo (modifier)' : '+ Vidéo'}</button>`
-        : (ytUrlFor(ex) ? `<a class="wm-video-btn" href="${ytUrlFor(ex)}" target="_blank" rel="noopener noreferrer">▶ Voir la vidéo</a>` : '')}
-
-      <div class="wm-objectif-card">
-        <span class="wm-card-label">OBJECTIF</span>
-        <span class="wm-objectif-val">${series} × ${reps} <span class="wm-objectif-charge">${chargeDisp}</span></span>
+        : (ytUrlFor(ex) ? `<a class="wm-video-btn" href="${h(ytUrlFor(ex))}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></svg> Vidéo</a>` : '')}
       </div>
 
-      <div class="wm-stats-row">
+      <div class="wm-objc">
+        <div class="wm-objectif-card">
+          <span class="wm-card-label">OBJECTIF</span>
+          <span class="wm-objectif-val">${series} × ${reps}</span>
+          <small>séries × reps</small>
+        </div>
+        <div class="wm-objectif-card wm-charge-card">
+          <span class="wm-card-label">CHARGE</span>
+          <span class="wm-objectif-charge">${String(chargeDisp).replace(/\s*kg$/i, '')}</span>
+          <small>kg</small>
+        </div>
+      </div>
+
+      <div class="wm-merge">
+      <div class="wm-done-card">
+        <div class="wm-done-head">
+          <span class="wm-card-label">REPS & SÉRIES RÉALISÉS</span>
+          ${prevHint}
+        </div>
+        <span class="wm-done-input" contenteditable="true" id="wm-done-input" data-orig="${h(done)}"
+              onblur="saveWmDone()">${h(done)}</span>
+      </div>
+
+      <div class="wm-stats-row${coachEdit ? '' : ' wm-stats-row--student'}">
         <div class="wm-stat-card">
           <span class="wm-stat-label">SÉRIES</span>
           <span class="wm-stat-val"${coachEdit ? ` contenteditable="true" inputmode="text" oninput="_wmQueueSave('series',this)" onblur="_wmSaveWeek('series',this)"` : ''}>${coachEdit && series === '—' ? '' : series}</span>
@@ -1281,19 +1468,15 @@ function _wmRender(dir) {
           <span class="wm-stat-val"${coachEdit ? ` contenteditable="true" inputmode="text" oninput="_wmQueueSave('reps',this)" onblur="_wmSaveWeek('reps',this)"` : ''}>${coachEdit && reps === '—' ? '' : reps}</span>
         </div>
         <div class="wm-stat-card wm-stat-card--editable">
-          <span class="wm-stat-label">CHARGE (KG)</span>
-          <span class="wm-stat-val" contenteditable="true" id="wm-charge-input"
+          <span class="wm-stat-label">${coachEdit ? 'CHARGE (KG)' : 'MA CHARGE (KG)'}</span>
+          <div class="wm-stepper">
+            <button type="button" class="wm-step" aria-label="Moins" onclick="_wmStepCharge(-1)">−</button>
+            <span class="wm-stat-val" contenteditable="true" id="wm-charge-input"
                 inputmode="text" oninput="_wmQueueSave('charge',this)" onblur="saveWmCharge()">${charge !== '—' ? charge : ''}</span>
+            <button type="button" class="wm-step" aria-label="Plus" onclick="_wmStepCharge(1)">+</button>
+          </div>
         </div>
       </div>
-
-      <div class="wm-done-card">
-        <div class="wm-done-head">
-          <span class="wm-card-label">REPS & SÉRIES RÉALISÉS</span>
-          ${prevHint}
-        </div>
-        <span class="wm-done-input" contenteditable="true" id="wm-done-input" data-orig="${h(done)}"
-              onblur="saveWmDone()">${h(done)}</span>
       </div>
 
       <div class="wm-repos-card">
@@ -1305,10 +1488,9 @@ function _wmRender(dir) {
           <span class="wm-repos-unit">s</span>
         </div>
         <div class="wm-repos-controls">
-          <button class="wm-timer-btn" id="wm-timer-btn" onclick="toggleWmTimer()">▶</button>
-          <span class="wm-timer-val" id="wm-timer-val">${defaultSecs}</span>
-          <span class="wm-timer-unit">s</span>
-          <button class="wm-timer-reset" onclick="resetWmTimer()">↺</button>
+          <button class="wm-timer-btn" id="wm-timer-btn" onclick="toggleWmTimer()" aria-label="Lancer / pause">${_WM_PLAY_ICO}</button>
+          <span class="wm-timer-val" id="wm-timer-val">${_wmFmt(defaultSecs)}</span>
+          <button class="wm-timer-reset" onclick="resetWmTimer()" aria-label="Réinitialiser">${_WM_RESET_ICO}</button>
         </div>
       </div>
     </div>
@@ -1335,7 +1517,9 @@ function _wmRender(dir) {
     const tpl = document.createElement('div');
     tpl.innerHTML = html;
     header.querySelector('.wm-progress-bar').style.width = progressPct + '%';
-    header.querySelector('.wm-count').textContent = (current + 1) + ' / ' + total;
+    const _sg = header.querySelector('.wm-segs');
+    if (_sg) _sg.outerHTML = _wmSegsHtml(pos, total);
+    header.querySelector('.wm-count').textContent = (pos + 1) + ' / ' + total;
     overlay.querySelector('.wm-nav').replaceWith(tpl.querySelector('.wm-nav'));
     const body = tpl.querySelector('.wm-body');
     overlay.querySelector('.wm-body').replaceWith(body);
@@ -1465,6 +1649,31 @@ function _wmFinish() {
 
 // Workout mode timer (separate from main timer state)
 let _wmTimerState = null;
+function _wmFmt(s) {
+  s = Math.max(0, parseInt(s) || 0);
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}
+function _wmSegsHtml(current, total) {
+  let s = '';
+  for (let k = 0; k < total; k++) s += `<i class="${k < current ? 'fd' : (k === current ? 'fc' : '')}"></i>`;
+  return `<div class="wm-segs">${s}</div>`;
+}
+// Stepper "Ma charge" : − / + autour de #wm-charge-input (même chemin de sauvegarde)
+function _wmStepCharge(dir) {
+  const el = document.getElementById('wm-charge-input');
+  if (!el) return;
+  const raw = el.textContent.trim();
+  if (/\d\s*[-\/–]\s*\d/.test(raw) || (raw.match(/\d+(?:[.,]\d+)?/g) || []).length > 1) {
+    if (typeof _progToast === 'function') _progToast('Charge par série ou fourchette : modifie-la au clavier');
+    return;
+  }
+  const nums = (el.textContent.match(/\d+(?:[.,]\d+)?/g) || []).map(x => parseFloat(x.replace(',', '.')));
+  let cur = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
+  cur = Math.max(0, Math.round((cur + dir * 2.5) * 2) / 2);
+  el.textContent = String(cur).replace('.', ',').replace(/,0$/, '');
+  clearTimeout(_wmInputTimer);
+  saveWmCharge();
+}
 
 function wmSetTimerDefault(val) {
   const secs = Math.max(5, Math.min(600, parseInt(val) || 90));
@@ -1474,10 +1683,14 @@ function wmSetTimerDefault(val) {
   localStorage.setItem(pk('timers'), JSON.stringify(timerDefaults));
   if (!_wmTimerState || !_wmTimerState.running) {
     const el = document.getElementById('wm-timer-val');
-    if (el) el.textContent = secs;
+    if (el) el.textContent = _wmFmt(secs);
     if (_wmTimerState) _wmTimerState.remaining = secs;
   }
 }
+
+const _WM_PLAY_ICO = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></svg>`;
+const _WM_PAUSE_ICO = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>`;
+const _WM_RESET_ICO = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8.5"/><path d="M3 3.5v5h5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 15.5"/><path d="M21 20.5v-5h-5"/></svg>`;
 
 function toggleWmTimer() {
   const secs = parseInt(document.getElementById('wm-timer-secs').value) || 90;
@@ -1488,20 +1701,20 @@ function toggleWmTimer() {
     clearInterval(_wmTimerState.interval);
     _wmTimerState.running = false;
     const btn = document.getElementById('wm-timer-btn');
-    if (btn) { btn.textContent = '▶'; btn.classList.remove('running'); }
+    if (btn) { btn.innerHTML = _WM_PLAY_ICO; btn.classList.remove('running'); }
   } else {
     _wmTimerState.running = true;
     const btn = document.getElementById('wm-timer-btn');
-    if (btn) { btn.textContent = '⏸'; btn.classList.add('running'); }
+    if (btn) { btn.innerHTML = _WM_PAUSE_ICO; btn.classList.add('running'); }
     _wmTimerState.interval = setInterval(() => {
       _wmTimerState.remaining--;
       const el = document.getElementById('wm-timer-val');
-      if (el) el.textContent = Math.max(0, _wmTimerState.remaining);
+      if (el) el.textContent = _wmFmt(_wmTimerState.remaining);
       if (_wmTimerState.remaining <= 0) {
         clearInterval(_wmTimerState.interval);
         _wmTimerState.running = false;
         const b = document.getElementById('wm-timer-btn');
-        if (b) { b.textContent = '▶'; b.classList.remove('running'); }
+        if (b) { b.innerHTML = _WM_PLAY_ICO; b.classList.remove('running'); }
         if (el) { el.textContent = '🎉'; }
         playBeep();
       }
@@ -1513,9 +1726,9 @@ function resetWmTimer() {
   if (_wmTimerState) { clearInterval(_wmTimerState.interval); _wmTimerState = null; }
   const secs = parseInt(document.getElementById('wm-timer-secs').value) || 90;
   const el = document.getElementById('wm-timer-val');
-  if (el) el.textContent = secs;
+  if (el) el.textContent = _wmFmt(secs);
   const btn = document.getElementById('wm-timer-btn');
-  if (btn) { btn.textContent = '▶'; btn.classList.remove('running'); }
+  if (btn) { btn.innerHTML = _WM_PLAY_ICO; btn.classList.remove('running'); }
 }
 
 // Workout mode voice player
@@ -1582,7 +1795,7 @@ function renderTraining() {
   // Triggers for real students, OR for a coach viewing a student in the
   // mobile-preview iframe (390px wide → window.innerWidth ≤ 480).
   const _isStudent = (typeof isCoach === 'function' && !isCoach()) ||
-                     (window.innerWidth <= 480 && typeof activeStudentId === 'function' && !!activeStudentId());
+                     (typeof activeStudentId === 'function' && !!activeStudentId());
   if (_isStudent) {
     const dayData = trainingData.days[currentDay] || { label: `Jour ${currentDay}`, exercises: [] };
     _renderStudentDayOverview(grid, dayData, currentWeek - 1);
@@ -2078,12 +2291,19 @@ function openBilanOverlay(fbKey) {
   closeBtn.className = 'bilan-overlay-close';
   closeBtn.textContent = '✕';
   closeBtn.addEventListener('click', () => overlay.remove());
-  header.appendChild(title);
+  const _bk = String(fbKey).split('_');
+  const eyebrow = document.createElement('span');
+  eyebrow.className = 'bilan-eyebrow';
+  eyebrow.textContent = `Semaine ${_bk[1] || ''} · Jour ${_bk[0] || ''}`;
   header.appendChild(closeBtn);
+  header.appendChild(eyebrow);
 
   // Rating
   const ratingWrap = document.createElement('div');
   ratingWrap.className = 'feedback-rating';
+  const noteLabel = document.createElement('span');
+  noteLabel.className = 'bilan-lbl';
+  noteLabel.textContent = 'Notes';
   const ratingLabel = document.createElement('label');
   ratingLabel.textContent = 'Comment tu t\'es senti ?';
   const starRow = document.createElement('div');
@@ -2112,7 +2332,16 @@ function openBilanOverlay(fbKey) {
   // Pain map
   const painLabel = document.createElement('div');
   painLabel.className = 'feedback-body-label';
-  painLabel.textContent = 'Zones douloureuses — cliquer pour marquer';
+  painLabel.innerHTML = '<i class="bilan-pain-ico">✚</i><b>Zones douloureuses</b><span class="bilan-pain-pill" id="bilan-pain-pill"></span>';
+  const painHelp = document.createElement('p');
+  painHelp.className = 'bilan-pain-help';
+  painHelp.textContent = 'Touche la silhouette pour marquer une zone.';
+  const _updPill = () => {
+    const n = (fb.pain || []).length;
+    const pl = painLabel.querySelector('#bilan-pain-pill');
+    pl.textContent = n + (n > 1 ? ' zones' : ' zone');
+    pl.style.display = n ? '' : 'none';
+  };
 
   const bodyWrap = document.createElement('div');
   bodyWrap.className = 'feedback-body-wrap';
@@ -2141,6 +2370,7 @@ function openBilanOverlay(fbKey) {
       const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
       c.setAttribute('class', 'pain-dot'); c.setAttribute('cx', x); c.setAttribute('cy', y); c.setAttribute('r', '5');
       svg.appendChild(c);
+      _updPill();
     });
     wrap.appendChild(lbl);
     wrap.appendChild(svg);
@@ -2155,6 +2385,7 @@ function openBilanOverlay(fbKey) {
   clearBtn.addEventListener('click', () => {
     fb.pain = [];
     bodyWrap.querySelectorAll('.pain-dot').forEach(d => d.remove());
+    _updPill();
   });
   painControls.appendChild(clearBtn);
 
@@ -2188,16 +2419,27 @@ function openBilanOverlay(fbKey) {
 
   const scrollBody = document.createElement('div');
   scrollBody.className = 'bilan-overlay-scroll';
+  title.className = 'bilan-title';
+  scrollBody.appendChild(title);
   scrollBody.appendChild(ratingWrap);
+  scrollBody.appendChild(noteLabel);
   scrollBody.appendChild(note);
-  scrollBody.appendChild(painLabel);
-  scrollBody.appendChild(bodyWrap);
-  scrollBody.appendChild(painControls);
-  scrollBody.appendChild(saveBtn);
-  scrollBody.appendChild(deleteBtn);
+  const painCard = document.createElement('div');
+  painCard.className = 'bilan-pain-card';
+  painCard.appendChild(painLabel);
+  painCard.appendChild(painHelp);
+  painCard.appendChild(bodyWrap);
+  painCard.appendChild(painControls);
+  scrollBody.appendChild(painCard);
+  _updPill();
+  const bilanBar = document.createElement('div');
+  bilanBar.className = 'bilan-bar';
+  bilanBar.appendChild(deleteBtn);
+  bilanBar.appendChild(saveBtn);
 
   box.appendChild(header);
   box.appendChild(scrollBody);
+  box.appendChild(bilanBar);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
 
@@ -2348,7 +2590,7 @@ function drawWaveform(idx, exName) {
   if (!dataUrl) return;
   // Draw a static decorative waveform to indicate audio exists
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#C8FF00';
+  ctx.strokeStyle = _tc('--accent');
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   const bars = 24;
@@ -2494,14 +2736,14 @@ function toggleTimer(idx) {
     state.interval = null;
     state.running = false;
     const btn = document.getElementById('timer-btn-' + idx);
-    if (btn) { btn.textContent = '▶'; btn.classList.remove('running'); }
+    if (btn) { btn.innerHTML = _WM_PLAY_ICO; btn.classList.remove('running'); }
   } else {
     // Start
     const valEl = document.getElementById('timer-val-' + idx);
     if (valEl) valEl.classList.remove('done');
     state.running = true;
     const btn = document.getElementById('timer-btn-' + idx);
-    if (btn) { btn.textContent = '⏸'; btn.classList.add('running'); }
+    if (btn) { btn.innerHTML = _WM_PAUSE_ICO; btn.classList.add('running'); }
     state.interval = setInterval(() => {
       state.remaining--;
       const el = document.getElementById('timer-val-' + idx);
@@ -2511,7 +2753,7 @@ function toggleTimer(idx) {
         state.interval = null;
         state.running = false;
         const b = document.getElementById('timer-btn-' + idx);
-        if (b) { b.textContent = '▶'; b.classList.remove('running'); }
+        if (b) { b.innerHTML = _WM_PLAY_ICO; b.classList.remove('running'); }
         if (el) { el.textContent = 'Repos terminé!'; el.classList.add('done'); }
         playBeep();
       }
@@ -2532,7 +2774,7 @@ function resetTimer(idx) {
   const valEl = document.getElementById('timer-val-' + idx);
   if (valEl) { valEl.textContent = defaultSecs; valEl.classList.remove('done'); }
   const btn = document.getElementById('timer-btn-' + idx);
-  if (btn) { btn.textContent = '▶'; btn.classList.remove('running'); }
+  if (btn) { btn.innerHTML = _WM_PLAY_ICO; btn.classList.remove('running'); }
 }
 
 function stopAllTimers() {
@@ -2565,6 +2807,7 @@ function playBeep() {
 // ADD / DELETE EXERCISE
 // ============================================================
 function addExercise() {
+  if (typeof isCoach === 'function' && isCoach() && typeof activeStudentId === 'function' && activeStudentId() && typeof openExerciseCreator === 'function') { openExerciseCreator(currentDay); return; }
   if (!trainingData.days[currentDay]) {
     trainingData.days[currentDay] = { label: `Jour ${currentDay}`, exercises: [] };
   }
@@ -2790,16 +3033,17 @@ function renderBilanHistory() {
   const titleEl = document.createElement('h2');
   titleEl.textContent = 'Historique des bilans';
   titleRow.appendChild(titleEl);
+  const cnt = document.createElement('span');
+  cnt.className = 'bilan-history-count';
+  cnt.textContent = entries.length + ' séance' + (entries.length > 1 ? 's' : '');
+  titleRow.appendChild(cnt);
   wrap.appendChild(titleRow);
 
   // --- Rating trend chart ---
   const chartWrap = document.createElement('div');
   chartWrap.className = 'graph-card full-width bilan-trend-card';
-  const chartTitle = document.createElement('h3');
-  chartTitle.textContent = 'Évolution du ressenti (étoiles)';
   const canvas = document.createElement('canvas');
   canvas.id = 'chart-bilan-trend';
-  chartWrap.appendChild(chartTitle);
   chartWrap.appendChild(canvas);
   wrap.appendChild(chartWrap);
 
@@ -2815,20 +3059,22 @@ function renderBilanHistory() {
       datasets: [{
         label: 'Ressenti (/ 5)',
         data: trendData,
-        borderColor: '#C8FF00',
-        backgroundColor: 'rgba(200,255,0,0.12)',
+        borderColor: _tc('--accent'),
+        backgroundColor: _tcA('--accent',0.12),
         pointBackgroundColor: trendData.map(v =>
-          v >= 4 ? '#C8FF00' : v === 3 ? '#FFB800' : '#ff6666'),
-        pointRadius: 6,
-        pointHoverRadius: 8,
+          v >= 4 ? _tc('--accent') : v === 3 ? _tc('--warn') : _tc('--danger')),
+        pointRadius: 5,
+        pointHoverRadius: 7,
+        borderWidth: 3,
         tension: 0.3,
         fill: true,
       }]
     },
     options: {
       responsive: true,
+      layout: { padding: { top: 8, bottom: 4, left: 6, right: 6 } },
       plugins: {
-        legend: { labels: { color: '#ccc' } },
+        legend: { display: false },
         tooltip: {
           callbacks: {
             label: ctx => '★'.repeat(ctx.parsed.y) + '☆'.repeat(5 - ctx.parsed.y)
@@ -2836,10 +3082,8 @@ function renderBilanHistory() {
         }
       },
       scales: {
-        x: { ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        y: { min: 0, max: 5, ticks: { color: '#aaa', stepSize: 1,
-               callback: v => v === 0 ? '' : '★'.repeat(v) },
-             grid: { color: 'rgba(255,255,255,0.07)' } }
+        x: { display: false },
+        y: { display: false, min: 0, max: 5.6 }
       }
     }
   });
@@ -2985,15 +3229,15 @@ function updateExerciseChart() {
     data: {
       labels,
       datasets: [{ label: 'Charge (kg)', data,
-        backgroundColor: 'rgba(200,255,0,0.65)',
-        borderColor: '#C8FF00', borderWidth: 1, borderRadius: 6 }]
+        backgroundColor: (() => { let li = -1; data.forEach((v, i) => { if (v != null) li = i; }); return data.map((_, i) => i === li ? _tc('--accent') : _tcA('--accent',0.45)); })(),
+        borderWidth: 0, borderRadius: 8, borderSkipped: false }]
     },
     options: {
       responsive: true,
-      plugins: { legend: { labels: { color: '#ccc' } } },
+      plugins: { legend: { display: false } },
       scales: {
-        x: { ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        y: { ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.07)' }, beginAtZero: true }
+        x: { ticks: { color: _tc('--muted') }, grid: { display: false }, border: { display: false } },
+        y: { ticks: { color: _tc('--muted') }, grid: { display: false }, border: { display: false }, beginAtZero: true }
       }
     }
   });
@@ -3006,11 +3250,42 @@ function selectNutDay(day, btn) {
   currentNutDay = day;
   document.querySelectorAll('.day-nav-bar .week-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
+  const _hd = document.getElementById('nut-hero-day');
+  if (_hd) _hd.textContent = day.charAt(0).toUpperCase() + day.slice(1);
   renderMeals();
 }
 
+// Icônes des repas = celles de la maquette (🍳 petit-déj, 🍗 déjeuner) ; dîner / encas assortis
+function _nutMealLabel(meal) {
+  const t = String(meal.type || '').trim();
+  const k = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[-\s]+/g, ' ');
+  if (/^petit dej(euner)?$/.test(k)) return 'Petit-déjeuner';
+  if (/^dejeuner$/.test(k)) return 'Déjeuner';
+  if (/^diner$/.test(k)) return 'Dîner';
+  if (/^(collation|encas|snack|gouter)$/.test(k)) return 'Encas';
+  return t;
+}
+function _nutMealIcon(meal) {
+  const t = String(meal.type || '').toLowerCase();
+  if (/petit|matin|breakfast/.test(t)) return '🍳';
+  if (/d[ée]jeuner|midi|lunch/.test(t)) return '🍗';
+  if (/d[iî]ner|soir|dinner/.test(t)) return '🍽️';
+  if (/encas|collation|snack|go[uû]ter/.test(t)) return '🍎';
+  return meal.icon || '🍽️';
+}
+
+const _nutOpenMeals = new Set();   // repas dépliés (tous repliés par défaut)
+function toggleMealCard(ev, mealId, hdr) {
+  if (ev && ev.target.closest('[contenteditable="true"], .meal-del-btn')) return;
+  const card = hdr.closest('.meal-card');
+  const open = !card.classList.contains('open');
+  card.classList.toggle('open', open);
+  hdr.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) _nutOpenMeals.add(mealId); else _nutOpenMeals.delete(mealId);
+}
 function renderMeals() {
   const grid = document.getElementById('meals-grid');
+  const _coachNut = typeof isCoach === 'function' && isCoach();
   let html = '';
   nutritionData.meals.forEach((meal, mealIdx) => {
     if (!meal.options.length) meal.options.push({ id: nutId(), label: 'Option A', items: [] });
@@ -3058,18 +3333,22 @@ function renderMeals() {
     const shoppingText = shopEntries.map(e => '• ' + e).join('\n');
 
     html += `
-      <div class="meal-card">
-        <div class="meal-header">
-          <span class="meal-icon" contenteditable="true" onblur="saveNutMealField(${mealIdx},'icon',this)">${h(meal.icon)}</span>
-          <span class="meal-type" contenteditable="true" onblur="saveNutMealField(${mealIdx},'type',this)">${h(meal.type)}</span>
-          <div class="meal-macros-mini">
+      <div class="meal-card${_nutOpenMeals.has(meal.id) ? ' open' : ''}">
+        <div class="meal-header" role="button" tabindex="0" aria-expanded="${_nutOpenMeals.has(meal.id) ? 'true' : 'false'}" onclick="toggleMealCard(event,${meal.id},this)" onkeydown="if((event.key==='Enter'||event.key===' ')&&event.target===this){event.preventDefault();toggleMealCard(event,${meal.id},this)}">
+          <span class="meal-icon"${_coachNut ? ` contenteditable="true" onblur="saveNutMealField(${mealIdx},'icon',this)"` : ''}>${h(_nutMealIcon(meal))}</span>
+          <div class="meal-ttl">
+            <span class="meal-type"${_coachNut ? ` contenteditable="true" onblur="saveNutMealField(${mealIdx},'type',this)"` : ''}>${h(_nutMealLabel(meal))}</span>
+            <div class="mm2"><span id="mt-kcal-${mealIdx}">${Math.round(totals.kcal)} kcal</span> · <span id="mt-n-${mealIdx}">${opt.items.length} aliment${opt.items.length > 1 ? 's' : ''}</span></div>
+          </div>
+          <div class="meal-macros-mini" hidden>
             <span id="mt-p-${mealIdx}">${Math.round(totals.p)}g P</span>
             <span id="mt-g-${mealIdx}">${Math.round(totals.g)}g G</span>
             <span id="mt-l-${mealIdx}">${Math.round(totals.l)}g L</span>
-            <span class="kcal-badge" id="mt-kcal-${mealIdx}">${Math.round(totals.kcal)} kcal</span>
           </div>
-          <button class="meal-del-btn" onclick="deleteNutMeal(${mealIdx})" title="Supprimer le repas">✕</button>
+          ${_coachNut ? `<button class="meal-del-btn" onclick="deleteNutMeal(${mealIdx})" title="Supprimer le repas">✕</button>` : ''}
+          <svg class="meal-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </div>
+        <div class="meal-body">
         <div class="meal-options-bar">${optBtns}
           <button class="opt-tool-btn" onclick="addNutOption(${mealIdx})" title="Ajouter une option">＋</button>
           <button class="opt-tool-btn" onclick="renameNutOption(${mealIdx},${savedOpt})" title="Renommer l'option">✎</button>
@@ -3088,6 +3367,7 @@ function renderMeals() {
           <tbody>${itemRows}</tbody>
         </table>
         <button class="nut-add-row-btn" onclick="addNutRow(${mealIdx},${savedOpt})">+ Aliment</button>
+        </div>
       </div>`;
   });
 
@@ -3100,6 +3380,14 @@ function renderMeals() {
   _nutRefreshTotals();
 }
 
+let _shopOpen = false;   // liste de courses repliée par défaut
+function toggleShopList(ev, hdr) {
+  if (ev && ev.target.closest('.ush-copy-btn')) return;
+  const box = hdr.closest('.unified-shopping-list');
+  _shopOpen = !box.classList.contains('open');
+  box.classList.toggle('open', _shopOpen);
+  hdr.setAttribute('aria-expanded', _shopOpen ? 'true' : 'false');
+}
 // Build aggregated shopping list HTML for a given day
 function _buildUnifiedShoppingHtml(day) {
   // Aggregate quantities across all meals for this day
@@ -3145,10 +3433,12 @@ function _buildUnifiedShoppingHtml(day) {
   }).join('');
 
   return `
-    <div class="unified-shopping-list" id="unified-shop-list">
-      <div class="ush-header">
-        <span class="ush-title">🛒 Liste de courses</span>
+    <div class="unified-shopping-list${_shopOpen ? ' open' : ''}" id="unified-shop-list">
+      <div class="ush-header" role="button" tabindex="0" aria-expanded="${_shopOpen ? 'true' : 'false'}" onclick="toggleShopList(event,this)" onkeydown="if((event.key==='Enter'||event.key===' ')&&event.target===this){event.preventDefault();toggleShopList(event,this)}">
+        <span class="ush-ico">🛒</span>
+        <div class="ush-ttl"><span class="ush-title">Liste de courses</span><span class="ush-sub">${agg.size} article${agg.size > 1 ? 's' : ''}</span></div>
         <button class="btn-secondary ush-copy-btn" onclick="copyUnifiedShoppingList()">Copier</button>
+        <svg class="meal-chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </div>
       <ul class="ush-items">${liItems}</ul>
     </div>`;
@@ -3359,6 +3649,18 @@ function _nutRefreshTotals() {
   hero('nut-day-p', d.p ? Math.round(d.p) + 'g' : '—');
   hero('nut-day-g', d.g ? Math.round(d.g) + 'g' : '—');
   hero('nut-day-l', d.l ? Math.round(d.l) + 'g' : '—');
+  const _hd2 = document.getElementById('nut-hero-day');
+  if (_hd2 && currentNutDay) _hd2.textContent = currentNutDay.charAt(0).toUpperCase() + currentNutDay.slice(1);
+  const bar = document.getElementById('nut-macro-bar');
+  if (bar) {
+    const kp = (d.p || 0) * 4, kg = (d.g || 0) * 4, kl = (d.l || 0) * 9, ks = (kp + kg + kl) || 1;
+    bar.children[0].style.flexGrow = kp / ks; bar.children[1].style.flexGrow = kg / ks; bar.children[2].style.flexGrow = kl / ks;
+  }
+  nutritionData.meals.forEach((meal, mi) => {
+    const n = (meal.options[_nutSelectedOpt(meal)] || { items: [] }).items.length;
+    const el = document.getElementById('mt-n-' + mi);
+    if (el) el.textContent = n + ' aliment' + (n > 1 ? 's' : '');
+  });
 }
 
 // Save an editable nutrition cell (macros are validated as numbers)
@@ -3375,11 +3677,13 @@ function saveNutCell(mealIdx, optIdx, itemIdx, field, el) {
 }
 
 function saveNutMealField(mealIdx, field, el) {
+  if (typeof isCoach !== 'function' || !isCoach()) return;
   nutritionData.meals[mealIdx][field] = el.textContent.trim();
   _persistNutrition();
 }
 
 function addNutRow(mealIdx, optIdx) {
+  try { _nutOpenMeals.add(nutritionData.meals[mealIdx].id); } catch (e) {}
   nutritionData.meals[mealIdx].options[optIdx].items.push({ id: nutId(), food: '', qty: '', p: 0, g: 0, l: 0, kcal: 0 });
   _persistNutrition();
   renderMeals();
@@ -3678,13 +3982,11 @@ function renderPhotoTimeline() {
     return;
   }
 
-  weeks.forEach(w => {
+  // Uniquement la semaine sélectionnée dans le sélecteur
+  const selW = parseInt((document.getElementById('photo-week-select') || {}).value) || weeks[weeks.length - 1];
+  [selW].forEach(w => {
     const row = document.createElement('div');
     row.className = 'photo-week-row';
-    const badge = document.createElement('div');
-    badge.className = 'photo-week-badge';
-    badge.textContent = 'S' + w;
-    row.appendChild(badge);
     const cells = document.createElement('div');
     cells.className = 'photo-week-cells';
     views.forEach(([v, label]) => {
@@ -3822,8 +4124,8 @@ function deleteMeasurement(week) {
 }
 
 const _measChartColors = {
-  poids: '#C8FF00', waist: '#FF6B35', chest: '#00D4FF',
-  armL: '#FF3CAC', armR: '#FF9CAC', thighL: '#7B2FBE', thighR: '#AB5FEE', hips: '#00C896', fat: '#FF4444',
+  get poids(){return _tc('--accent')}, waist: '#FF6B35', chest: '#00D4FF',
+  armL: '#FF3CAC', armR: '#FF9CAC', thighL: '#7B2FBE', thighR: '#AB5FEE', get hips(){return _tc('--ok')}, get fat(){return _tc('--danger')},
 };
 let measCharts = {};
 
@@ -3836,10 +4138,10 @@ function _buildMeasChart(id, labels, datasets) {
     data: { labels, datasets },
     options: {
       responsive: true,
-      plugins: { legend: { labels: { color: '#bbb', font: { size: 11 } } } },
+      plugins: { legend: { labels: { color: _tc('--text'), font: { size: 11 } } } },
       scales: {
-        x: { ticks: { color: '#888' }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        y: { ticks: { color: '#888' }, grid: { color: 'rgba(255,255,255,0.07)' }, beginAtZero: false }
+        x: { ticks: { color: _tc('--muted') }, grid: { color: _tc('--border') } },
+        y: { ticks: { color: _tc('--muted') }, grid: { color: _tc('--border') }, beginAtZero: false }
       }
     }
   });
@@ -3902,7 +4204,7 @@ const MUSCLE_GROUPS = {
 const _groupColors = {
   'Dos / Biceps':        '#00D4FF',
   'Pectoraux / Triceps': '#FF6B35',
-  'Jambes':              '#C8FF00',
+  get 'Jambes'() { return _tc('--accent'); },
   'Épaules / Dos':       '#FF3CAC',
   'Autre':               '#888',
 };
@@ -3940,8 +4242,10 @@ function _computeVolumeData(filterGroup) {
         });
       });
     });
-    const color = _groupColors[group] || '#888';
-    return { label: group, data: weeklyVol, backgroundColor: color + 'BB', borderColor: color, borderWidth: 2, borderRadius: 4 };
+    // Teintes du thème actif : l'accent à intensité décroissante par groupe (gris pour « Autre »)
+    const gi = Object.keys(MUSCLE_GROUPS).indexOf(group);
+    const color = gi >= 0 ? _tcA('--accent', [1, 0.72, 0.5, 0.32][gi] || 0.25) : _tcA('--muted', 0.55);
+    return { label: group, data: weeklyVol, backgroundColor: color, borderColor: color, borderWidth: 0, borderRadius: 4 };
   });
   return { labels, datasets };
 }
@@ -3958,45 +4262,37 @@ function updateVolumeChart() {
     options: {
       responsive: true,
       plugins: {
-        legend: { labels: { color: '#ccc', font: { size: 11 } } },
+        legend: { display: false },
         tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${Math.round(ctx.raw).toLocaleString()} kg·reps` } }
       },
       scales: {
-        x: { stacked: true, ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        y: { stacked: true, ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.07)' }, beginAtZero: true,
-             title: { display: true, text: 'Volume (kg × reps × séries)', color: '#666', font: { size: 11 } } }
+        x: { stacked: true, ticks: { color: _tc('--muted') }, grid: { display: false }, border: { display: false } },
+        y: { stacked: true, ticks: { color: _tc('--muted') }, grid: { display: false }, border: { display: false }, beginAtZero: true }
       }
     }
   });
 }
 
 function updateVolumeStackedChart() {
-  const el = document.getElementById('chart-volume-stacked');
-  if (!el) return;
-  if (charts['chart-volume-stacked']) { charts['chart-volume-stacked'].destroy(); }
+  const bar = document.getElementById('vol-hbar');
+  const lg = document.getElementById('vol-hbar-legend');
+  if (!bar || !lg) return;
   const { datasets } = _computeVolumeData('all');
-  const totalDatasets = datasets.map(ds => ({
+  const tot = datasets.map(ds => ({
     label: ds.label,
-    data: [ds.data.reduce((a, b) => a + b, 0)],
-    backgroundColor: ds.backgroundColor,
-    borderColor: ds.borderColor,
-    borderWidth: 2, borderRadius: 6,
-  }));
-  charts['chart-volume-stacked'] = new Chart(el.getContext('2d'), {
-    type: 'bar',
-    data: { labels: ['Total programme'], datasets: totalDatasets },
-    options: {
-      responsive: true, indexAxis: 'y',
-      plugins: {
-        legend: { labels: { color: '#ccc', font: { size: 11 } } },
-        tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${Math.round(ctx.raw).toLocaleString()} kg·reps` } }
-      },
-      scales: {
-        x: { stacked: true, ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.05)' },
-             title: { display: true, text: 'Volume total (kg × reps × séries)', color: '#666', font: { size: 11 } } },
-        y: { stacked: true, ticks: { color: '#aaa' }, grid: { color: 'rgba(255,255,255,0.05)' } }
-      }
-    }
+    color: ds.borderColor || ds.backgroundColor,
+    v: ds.data.reduce((x, y) => x + y, 0)
+  })).filter(t => t.v > 0);
+  bar.textContent = ''; lg.textContent = '';
+  tot.forEach(t => {
+    const seg = document.createElement('i');
+    seg.style.flexGrow = t.v; seg.style.background = t.color;
+    seg.title = t.label + ' : ' + Math.round(t.v).toLocaleString() + ' kg·reps';
+    bar.appendChild(seg);
+    const it = document.createElement('span');
+    const dot = document.createElement('em'); dot.style.background = t.color;
+    it.appendChild(dot); it.appendChild(document.createTextNode(t.label));
+    lg.appendChild(it);
   });
 }
 
@@ -4017,11 +4313,20 @@ function renderProfileMenu() {
   const logoEl = document.getElementById('logo-btn');
   if (logoEl) {
     logoEl.textContent = '';
-    logoEl.appendChild(document.createTextNode(prof.name.toUpperCase()));
+    const mark = document.createElement('img');
+    mark.className = 'logo-mark'; mark.src = '/icons/strive-mark.png'; mark.alt = '';
+    mark.width = 26; mark.height = 26;
+    logoEl.appendChild(mark);
     const s = document.createElement('span');
-    s.style.color = safeColor(prof.color);
-    s.textContent = 'FIT';
+    s.className = 'logo-word';
+    s.textContent = 'STRIVE';
     logoEl.appendChild(s);
+    if (prof.id !== _DEFAULT_PROFILE.id) {
+      const n = document.createElement('span');
+      n.style.cssText = 'font-size:11px;font-weight:700;color:' + safeColor(prof.color) + ';margin-left:6px';
+      n.textContent = prof.name;
+      logoEl.appendChild(n);
+    }
   }
   const menu = document.getElementById('profile-menu');
   if (!menu) return;
@@ -4125,6 +4430,77 @@ function deleteProfile(e, id) {
   if (currentProfileId === id) switchProfile(profiles[0].id);
   else renderProfileMenu();
 }
+
+
+// ============================================================
+// APPARENCE — sélecteur de thème (par appareil, localStorage mf_theme / mf_photos)
+// ============================================================
+function openThemePicker() {
+  if (document.getElementById('theme-sheet')) return;
+  const T = window.StriveTheme;
+  const wrap = document.createElement('div');
+  wrap.id = 'theme-sheet';
+  wrap.className = 'theme-sheet-overlay';
+  wrap.addEventListener('click', e => { if (e.target === wrap) closeThemePicker(); });
+  const box = document.createElement('div');
+  box.className = 'theme-sheet';
+  const h = document.createElement('h3'); h.textContent = 'Apparence';
+  const p = document.createElement('p'); p.textContent = 'Choisis le thème de l’app. Ce choix est enregistré sur cet appareil.';
+  box.appendChild(h); box.appendChild(p);
+  const grid = document.createElement('div'); grid.className = 'theme-grid theme-list';
+  grid.setAttribute('role', 'listbox'); grid.setAttribute('aria-label', 'Thème');
+  Object.keys(T.THEMES).forEach(k => {
+    const th = T.THEMES[k];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'option');
+    b.setAttribute('aria-selected', T.get() === k ? 'true' : 'false');
+    b.className = 'theme-opt' + (T.get() === k ? ' active' : '');
+    b.dataset.theme = k;
+    b.style.setProperty('--tb', th.bg); b.style.setProperty('--tc', th.card);
+    b.style.setProperty('--ta', th.accent); b.style.setProperty('--tt', th.text);
+    const sw = document.createElement('span'); sw.className = 'theme-swatch';
+    sw.innerHTML = '<i></i><i></i><i></i>';
+    const nm = document.createElement('span'); nm.className = 'theme-name'; nm.textContent = th.name;
+    b.appendChild(sw); b.appendChild(nm);
+    b.addEventListener('click', () => {
+      T.set(k);
+      grid.querySelectorAll('.theme-opt').forEach(x => {
+        x.classList.toggle('active', x === b);
+        x.setAttribute('aria-selected', x === b ? 'true' : 'false');
+      });
+    });
+    grid.appendChild(b);
+  });
+  box.appendChild(grid);
+  const row = document.createElement('label'); row.className = 'theme-photos';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = T.photos();
+  cb.addEventListener('change', () => T.setPhotos(cb.checked));
+  const sp = document.createElement('span'); sp.textContent = 'Afficher les photos du coach';
+  row.appendChild(cb); row.appendChild(sp);
+  box.appendChild(row);
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'btn-primary theme-close'; close.textContent = 'Fermer';
+  close.addEventListener('click', closeThemePicker);
+  box.appendChild(close);
+  wrap.appendChild(box);
+  document.body.appendChild(wrap);
+  document.addEventListener('keydown', _themeEsc);
+}
+function _themeEsc(e) { if (e.key === 'Escape') closeThemePicker(); }
+function closeThemePicker() {
+  document.removeEventListener('keydown', _themeEsc);
+  const el = document.getElementById('theme-sheet');
+  if (el) el.remove();
+}
+// Chart.js lit les couleurs au rendu : on re-génère l'onglet actif après un changement de thème.
+window.onThemeChange = function () {
+  try {
+    Object.values(charts || {}).forEach(c => c && c.destroy && c.destroy());
+    if (currentTab === 'graphs') initCharts();
+    else if (currentTab === 'photos') renderPhotosTab();
+  } catch (e) { console.warn('theme refresh', e); }
+};
 
 // ============================================================
 // MOBILE PREVIEW TOGGLE (Feature 7) — iframe overlay for true @media behaviour
@@ -4487,7 +4863,7 @@ function downloadPlanPDF() {
         const w = ex.weeks[wIdx] || {};
         const series = w.series !== undefined && w.series !== '' ? w.series : '—';
         const reps   = w.reps   !== undefined && w.reps   !== '' ? w.reps   : '—';
-        const charge = w.charge !== undefined && w.charge !== '' ? w.charge + ' kg' : '—';
+        const charge = w.charge != null && w.charge !== '' ? w.charge + ' kg' : '—';
         const done   = w.done   !== undefined && w.done   !== '' ? `<span class="done-tick">✓ ${h(String(w.done))}</span>` : '';
         rows += `
           <tr class="${i % 2 === 0 ? 'row-even' : 'row-odd'}">
@@ -4623,11 +4999,11 @@ function downloadPlanPDF() {
     line-height: 1;
     text-shadow: 0 2px 12px rgba(0,0,0,0.7);
   }
-  .pdf-logo span { color: #C8FF00; }
+  .pdf-logo span { color: #FF8A3D; }
   .pdf-student {
     font-size: 13px;
     font-weight: 700;
-    color: #C8FF00;
+    color: #FF8A3D;
     letter-spacing: 2px;
     text-transform: uppercase;
     text-shadow: 0 1px 6px rgba(0,0,0,0.8);
@@ -4642,7 +5018,7 @@ function downloadPlanPDF() {
     position: absolute;
     bottom: 0; left: 0; right: 0;
     height: 2px;
-    background: linear-gradient(to right, transparent, #C8FF00 30%, #C8FF00 70%, transparent);
+    background: linear-gradient(to right, transparent, #FF8A3D 30%, #FF8A3D 70%, transparent);
   }
   /* ── Content wrapper ── */
   .pdf-content { padding: 0 48px; }
@@ -4682,7 +5058,7 @@ function downloadPlanPDF() {
     font-size: 11px;
     font-weight: 900;
     color: #000;
-    background: #C8FF00;
+    background: #FF8A3D;
     border-radius: 20px;
     padding: 3px 14px;
     letter-spacing: 1px;
@@ -4718,7 +5094,7 @@ function downloadPlanPDF() {
   .ex-num {
     width: 36px;
     text-align: center;
-    color: #C8FF00;
+    color: #FF8A3D;
     font-weight: 700;
     font-size: 12px;
   }
@@ -4731,7 +5107,7 @@ function downloadPlanPDF() {
     color: #ccc;
     font-size: 13px;
   }
-  .done-cell { color: #C8FF00; }
+  .done-cell { color: #FF8A3D; }
   .done-tick { font-size: 11px; }
 
   /* ── Bilan ── */
@@ -4742,7 +5118,7 @@ function downloadPlanPDF() {
     margin-top: 8px;
     padding: 8px 12px;
     background: #111;
-    border-left: 3px solid #C8FF00;
+    border-left: 3px solid #FF8A3D;
     border-radius: 0 6px 6px 0;
     font-size: 12px;
   }
@@ -4776,7 +5152,7 @@ function downloadPlanPDF() {
     <img class="pdf-coach-right" src="coach2.png" alt="">
     <div class="pdf-header-overlay"></div>
     <div class="pdf-header-content">
-      <div class="pdf-logo">LOUIS<span>FIT</span></div>
+      <div class="pdf-logo">STRIVE<span> FITNESS</span></div>
       <div class="pdf-student">${h(studentName)}</div>
       <div class="pdf-week">${dayCount} jour${dayCount > 1 ? 's' : ''} · ${weekCount} semaine${weekCount > 1 ? 's' : ''}</div>
     </div>
@@ -4787,7 +5163,7 @@ function downloadPlanPDF() {
     ${daysSections || '<p style="color:#555;text-align:center;padding:40px 0">Aucun exercice dans ce programme.</p>'}
 
     <div class="pdf-footer">
-      <span>LouisFIT — Programme personnalisé</span>
+      <span>Strive — Programme personnalisé</span>
       <span>${weekCount} semaine${weekCount > 1 ? 's' : ''} · ${dayCount} jour${dayCount > 1 ? 's' : ''}</span>
     </div>
   </div>
@@ -5229,22 +5605,49 @@ async function _rdvBuildStudentView() {
     if (!starts.length) {
       nodes.push(message('Aucun créneau disponible ce jour.'));
     } else {
+      // R2 : cartes par période + barre de confirmation
+      const bar = document.createElement('div');
+      bar.className = 'rdv-confirm';
+      bar.hidden = true;
+      const barTxt = document.createElement('span');
+      let picked = null;
+      const barBtn = _rdvBtn('Réserver', 'rdv-confirm-btn', () => {
+        if (picked == null) return;
+        const st = picked;
+        _rdvRun(() => _rdvBookSlot(day, st), refreshNow);
+      });
+      bar.append(barTxt, barBtn);
       ['Matin', 'Après-midi', 'Soir'].forEach(period => {
         const list = starts.filter(s => rdvPeriod(s.start) === period);
         if (!list.length) return;
+        const card = document.createElement('div');
+        card.className = 'rdv-pcard';
+        card.dataset.period = period;
         const h = document.createElement('div');
         h.className = 'rdv-period';
-        h.textContent = period;
+        h.dataset.period = period;
+        const hn = document.createElement('span');
+        hn.textContent = period;
+        const cnt = document.createElement('em');
+        cnt.className = 'rdv-pcount';
+        cnt.textContent = `${list.length} créneau${list.length > 1 ? 'x' : ''}`;
+        h.append(hn, cnt);
         const chips = document.createElement('div');
         chips.className = 'rdv-chips';
         list.forEach(s => {
           const chip = _rdvBtn(rdvFmt(s.start), 'rdv-chip', () => {
-            if (confirm(`Réserver ${day} ${rdvLabel(s.start)} ?`)) _rdvRun(() => _rdvBookSlot(day, s.start), refreshNow);
+            picked = s.start;
+            container.querySelectorAll('.rdv-chip.sel').forEach(c => c.classList.remove('sel'));
+            chip.classList.add('sel');
+            barTxt.textContent = `Réserver ${day} ${rdvLabel(s.start)}`;
+            bar.hidden = false;
           });
           chips.appendChild(chip);
         });
-        nodes.push(h, chips);
+        card.append(h, chips);
+        nodes.push(card);
       });
+      nodes.push(bar);
       const note = document.createElement('p');
       note.className = 'rdv-hint';
       note.textContent = 'Chaque séance dure 1 h. Touchez l\'heure de début souhaitée.';
@@ -5273,3 +5676,661 @@ document.addEventListener('keydown', e => {
     e.target.blur();
   }
 });
+
+/* ===== Pickers : liste déroulante maison, sous le bouton, même typo que le bouton ===== */
+(function () {
+  const CHEV = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  let openPk = null;
+
+  function closeMenu() {
+    if (!openPk) return;
+    openPk.menu.remove();
+    openPk.btn.setAttribute('aria-expanded', 'false');
+    openPk.btn.classList.remove('open');
+    openPk = null;
+  }
+
+  function label(sel) {
+    const o = sel.options[sel.selectedIndex];
+    return o ? o.textContent : '';
+  }
+
+  function enhance(sel) {
+    if (sel.dataset.pk) return;
+    sel.dataset.pk = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'pk';
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.classList.add('pk-native');
+    sel.tabIndex = -1;
+    sel.setAttribute('aria-hidden', 'true');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pk-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    const aria = sel.getAttribute('aria-label');
+    if (aria) btn.setAttribute('aria-label', aria);
+    wrap.appendChild(btn);
+
+    const sync = () => {
+      btn.innerHTML = '<span class="pk-lbl"></span>' + CHEV;
+      btn.firstChild.textContent = label(sel);
+    };
+    sync();
+    // changements programmatiques (options remplies par le JS, .value assigné)
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true, characterData: true });
+    ['value', 'selectedIndex'].forEach(p => {
+      const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, p);
+      Object.defineProperty(sel, p, {
+        configurable: true,
+        get() { return d.get.call(this); },
+        set(v) { d.set.call(this, v); sync(); }
+      });
+    });
+    sel.addEventListener('change', sync);
+
+    function open() {
+      closeMenu();
+      const menu = document.createElement('div');
+      menu.className = 'pk-menu';
+      menu.setAttribute('role', 'listbox');
+      Array.from(sel.options).forEach((o, i) => {
+        const it = document.createElement('button');
+        it.type = 'button';
+        it.className = 'pk-opt' + (i === sel.selectedIndex ? ' sel' : '');
+        it.setAttribute('role', 'option');
+        it.setAttribute('aria-selected', i === sel.selectedIndex ? 'true' : 'false');
+        it.textContent = o.textContent;
+        it.addEventListener('click', e => {
+          e.stopPropagation();
+          closeMenu();
+          if (sel.selectedIndex !== i) {
+            sel.selectedIndex = i;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          btn.focus();
+        });
+        menu.appendChild(it);
+      });
+      document.body.appendChild(menu);
+      const r = btn.getBoundingClientRect();
+      menu.style.minWidth = r.width + 'px';
+      const mw = menu.offsetWidth;
+      const left = Math.min(r.left, window.innerWidth - mw - 10);
+      menu.style.left = Math.max(10, left) + 'px';
+      const top = r.bottom + 6;
+      const room = window.innerHeight - top - 90; // barre d'onglets
+      menu.style.maxHeight = Math.max(160, Math.min(300, room)) + 'px';
+      menu.style.top = top + 'px';
+      btn.setAttribute('aria-expanded', 'true');
+      btn.classList.add('open');
+      openPk = { btn, menu };
+      const cur = menu.querySelector('.sel');
+      if (cur) cur.scrollIntoView({ block: 'nearest' });
+    }
+
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      (openPk && openPk.btn === btn) ? closeMenu() : open();
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const i = sel.selectedIndex + (e.key === 'ArrowDown' ? 1 : -1);
+        if (i >= 0 && i < sel.options.length) {
+          sel.selectedIndex = i;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    });
+  }
+
+  document.addEventListener('click', closeMenu);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('resize', closeMenu);
+  window.addEventListener('scroll', closeMenu, true);
+  const init = () => document.querySelectorAll('select').forEach(enhance);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+
+// ============================================================
+// PROGRAMMATION (coach) — structure du plan + création d'exercice
+// ============================================================
+const _PI = {
+  minus: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+  plus:  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  copy:  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8h11v12H8zM5 16V4h11"/></svg>',
+  chev:  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  back:  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>',
+  play:  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></svg>',
+};
+
+const _progExpanded = new Set(); // jours dépliés (par défaut : tout est replié)
+function _progIsCollapsed(d) { return !_progExpanded.has(d); }
+let _progWeek = 1; // semaine affichée dans « Jours de la semaine »
+function progSelWeek(w) { _progWeek = Math.min(Math.max(parseInt(w, 10) || 1, 1), weekCount); renderProg(); }
+const _progFilled = v => String(v ?? '').trim() !== '';
+// un exercice est « dans » la semaine w si au moins un de ses objectifs y est renseigné
+function _exInWeek(ex, w) {
+  const x = ex && ex.weeks && ex.weeks[w - 1];
+  return !!x && (_progFilled(x.series) || _progFilled(x.reps) || _progFilled(x.charge));
+}
+function progToggleDay(d) { if (_progExpanded.has(d)) _progExpanded.delete(d); else _progExpanded.add(d); renderProg(); }
+
+function _progStudentName() {
+  if (typeof _students === 'undefined' || typeof _viewingStudentId === 'undefined') return '';
+  const s = _students.find(x => x.id === _viewingStudentId);
+  return s ? s.name : '';
+}
+
+// Objectifs réglés = série + reps + charge renseignés pour la semaine w
+function _progCell(w, d) {
+  const exs = (trainingData.days[d] && trainingData.days[d].exercises) || [];
+  const inW = exs.filter(e => _exInWeek(e, w));
+  const set = inW.filter(e => {
+    const x = e.weeks[w - 1];
+    return _progFilled(x.series) && _progFilled(x.reps) && _progFilled(x.charge);
+  }).length;
+  return { set, total: inW.length };
+}
+
+function renderProg() {
+  const root = document.getElementById('prog-root');
+  if (!root) return;
+  if (typeof isCoach !== 'function' || !isCoach()) { root.innerHTML = ''; return; }
+  const sid  = typeof activeStudentId === 'function' ? activeStudentId() : null;
+  const name = _progStudentName();
+  const initials = (name.trim().split(/\s+/).map(p => p[0]).join('').slice(0, 2) || '?').toUpperCase();
+  const total = dayCount * weekCount;
+  if (_progWeek > weekCount) _progWeek = weekCount;
+  if (_progWeek < 1) _progWeek = 1;
+  const W = _progWeek;
+
+  let grid = `<div class="pg-grid" style="grid-template-columns:30px repeat(${dayCount},minmax(0,1fr)) 36px"><span></span>`;
+  for (let d = 1; d <= dayCount; d++) {
+    const n = ((trainingData.days[d] || {}).exercises || []).length;
+    grid += `<span class="pg-h">J${d}<small>${n} exo${n > 1 ? 's' : ''}</small></span>`;
+  }
+  grid += '<span></span>';
+  for (let w = 1; w <= weekCount; w++) {
+    grid += `<button class="pg-w${w === W ? ' sel' : ''}" onclick="progSelWeek(${w})" aria-pressed="${w === W}" aria-label="Afficher la semaine ${w}">S${w}</button>`;
+    for (let d = 1; d <= dayCount; d++) {
+      const c = _progCell(w, d);
+      const cls = c.total === 0 ? 'empty' : c.set >= c.total ? 'full' : c.set > 0 ? 'part' : 'todo';
+      const txt = c.total === 0 ? '—' : `${c.set}/${c.total}`;
+      grid += `<button class="pg-c ${cls}${w === W ? ' sel' : ''}" onclick="progSelWeek(${w})" aria-label="Voir la semaine ${w} (jour ${d} : ${txt})">${txt}</button>`;
+    }
+    grid += `<button class="pg-copy" onclick="progCopyWeek(${w})" aria-label="Copier les objectifs de S${w}">${_PI.copy}</button>`;
+  }
+  grid += '</div>';
+
+  let days = '';
+  for (let d = 1; d <= dayCount; d++) {
+    const day = trainingData.days[d] || { label: `Jour ${d}`, exercises: [] };
+    const n = (day.exercises || []).filter(e => _exInWeek(e, W)).length;
+    const nAll = (day.exercises || []).length;
+    days += `<div class="pg-dayblk"><div class="pg-day">
+      <span class="pg-dn">${d}</span>
+      <input class="pg-dinp" type="text" value="${h(_dayShort(day.label, d) === `Jour ${d}` ? '' : _dayShort(day.label, d))}" placeholder="Nom du jour (ex. Dos / Biceps)" onchange="progRename(${d},this.value)" aria-label="Nom du jour ${d}">
+      <button class="pg-tg${_progIsCollapsed(d) ? '' : ' open'}" onclick="progToggleDay(${d})" aria-expanded="${_progIsCollapsed(d) ? 'false' : 'true'}" aria-label="${_progIsCollapsed(d) ? 'Déplier' : 'Replier'} le jour ${d}">${_PI.chev}</button>
+      <button class="pg-add" onclick="openExerciseCreator(${d})" aria-label="Ajouter un exercice au jour ${d}">${_PI.plus}<span>${n}</span></button>
+    </div>
+    ${_progIsCollapsed(d) ? '' : nAll ? `<ul class="pg-exl">${(day.exercises || []).map((ex, i) => {
+      const inW = _exInWeek(ex, W);
+      const w0 = (ex.weeks && ex.weeks[W - 1]) || {};
+      const bits = [];
+      if (_progFilled(w0.series)) bits.push(h(String(w0.series)) + (_progFilled(w0.reps) ? ' × ' + h(String(w0.reps)) : ' séries'));
+      else if (_progFilled(w0.reps)) bits.push(h(String(w0.reps)) + ' reps');
+      if (_progFilled(w0.charge)) bits.push(h(String(w0.charge)) + ' kg');
+      const meta = inW ? (bits.join(' · ') || 'À régler') : `Pas prévu en S${W}`;
+      return `<li class="pg-exr${inW ? '' : ' off'}"><button class="pg-ex" onclick="openExerciseCreator(${d},${i})" aria-label="Modifier ${h(ex.name || 'exercice')}"><span class="pg-exi">${i + 1}</span><span class="pg-exn">${h(ex.name || 'Sans nom')}</span><span class="pg-exm">${meta}</span>${ex.youtube_url ? '<span class="pg-exv" aria-label="Vidéo">▶</span>' : ''}</button><button class="pg-exx" onclick="progDelEx(${d},${i})" aria-label="Supprimer ${h(ex.name || 'exercice')}">${_PI.trash}</button></li>`;
+    }).join('')}</ul>` : `<div class="pg-exe">Aucun exercice — touche + pour en créer</div>`}</div>`;
+  }
+
+  root.innerHTML = `
+    <div class="pg-sec"><h2>Élève</h2></div>
+    <div class="pg-card pg-stu">
+      <div class="pg-av">${h(initials)}</div>
+      <div class="pg-stt"><b>${h(name || 'Aucun élève')}</b><span>${weekCount} semaine${weekCount > 1 ? 's' : ''} · ${dayCount} jour${dayCount > 1 ? 's' : ''} par semaine</span></div>
+      <button class="pg-change" onclick="_openStudentSheet()">Changer ▾</button>
+    </div>
+    ${sid ? `
+    <div class="pg-sec"><h2>Structure du plan</h2><span class="pg-pill">${total} séance${total > 1 ? 's' : ''}</span></div>
+    <div class="pg-steps">
+      <div class="pg-step"><span class="pg-lb">Jours / semaine</span><div class="pg-nm"><b>${dayCount}</b><span>jours</span></div>
+        <div class="pg-bt"><button onclick="progStep('d',-1)" aria-label="Retirer un jour">${_PI.minus}</button><button class="p" onclick="progStep('d',1)" aria-label="Ajouter un jour">${_PI.plus}</button></div></div>
+      <div class="pg-step"><span class="pg-lb">Semaines</span><div class="pg-nm"><b>${weekCount}</b><span>sem.</span></div>
+        <div class="pg-bt"><button onclick="progStep('w',-1)" aria-label="Retirer une semaine">${_PI.minus}</button><button class="p" onclick="progStep('w',1)" aria-label="Ajouter une semaine">${_PI.plus}</button></div></div>
+    </div>
+    <div class="pg-sec"><h2>Jours de la semaine</h2><span class="pg-pill">Semaine ${W}</span></div>
+    ${weekCount > 1 ? `<div class="pg-wchips" role="group" aria-label="Semaine affichée">${Array.from({ length: weekCount }, (_, i) => i + 1).map(w => `<button class="pg-wchip${w === W ? ' sel' : ''}" onclick="progSelWeek(${w})" aria-pressed="${w === W}">S${w}</button>`).join('')}</div>` : ''}
+    <div class="pg-card pg-days">${days}</div>
+    <div class="pg-sec"><h2>Aperçu du plan</h2><span class="pg-hint">Touche une semaine pour l'afficher au-dessus</span></div>
+    <div class="pg-card">${grid}
+      <div class="pg-leg"><span><i class="f"></i>Réglés</span><span><i class="p"></i>Partiel</span><span><i class="t"></i>À régler</span></div>
+    </div>
+    <button class="btn-delete-plan pg-del" onclick="deleteTrainingPlan()">${_PI.trash}<span>Supprimer le plan d'entraînement</span></button>
+    ` : `<div class="pg-card pg-empty">Choisis un élève pour créer son plan.</div>`}
+  `;
+}
+
+// Suppression d'un exercice : de la semaine affichée seulement, ou de toutes les semaines
+function progDelEx(d, i) {
+  const ex = ((trainingData.days[d] || {}).exercises || [])[i];
+  if (!ex) return;
+  document.querySelectorAll('.pg-sheet').forEach(n => n.remove());
+  const W = _progWeek;
+  const one = weekCount > 1 && _exInWeek(ex, W);
+  const sh = document.createElement('div');
+  sh.className = 'pg-sheet';
+  sh.setAttribute('role', 'dialog');
+  sh.setAttribute('aria-label', 'Supprimer l\'exercice');
+  sh.innerHTML = `<div class="pg-sheet-bg" onclick="this.parentNode.remove()"></div>
+    <div class="pg-sheet-box"><h3>${h(ex.name || 'Exercice')}</h3><p>Jour ${d} · que veux-tu retirer ?</p>
+      ${one ? `<button class="pg-sheet-b" onclick="progRemoveEx(${d},${i},'week')">Retirer de la semaine ${W} seulement</button>` : ''}
+      <button class="pg-sheet-b danger" onclick="progRemoveEx(${d},${i},'all')">${weekCount > 1 ? 'Supprimer de toutes les semaines' : 'Supprimer l\'exercice'}</button>
+      <button class="pg-sheet-b ghost" onclick="this.closest('.pg-sheet').remove()">Annuler</button></div>`;
+  document.body.appendChild(sh);
+}
+
+function progRemoveEx(d, i, mode) {
+  document.querySelectorAll('.pg-sheet').forEach(n => n.remove());
+  const day = trainingData.days[d];
+  const ex = day && day.exercises[i];
+  if (!ex) return;
+  if (mode === 'week') {
+    const x = ex.weeks[_progWeek - 1];
+    if (x) { x.series = ''; x.reps = ''; x.charge = ''; }
+    _progToast(`« ${ex.name || 'Exercice'} » retiré de S${_progWeek}`);
+  } else {
+    day.exercises.splice(i, 1);
+    // note vocale liée (clé jour_nom) : seulement si plus aucun exercice du jour ne porte ce nom
+    const key = d + '_' + ex.name;
+    if (ex.name && !day.exercises.some(e => e.name === ex.name) && savedVoice[key]) {
+      delete savedVoice[key];
+      localStorage.setItem(pk('voice'), JSON.stringify(savedVoice));
+      _deleteVoiceFromSupabase(key);
+    }
+    _progToast(`« ${ex.name || 'Exercice'} » supprimé`);
+  }
+  persistTraining();
+  renderTraining();
+  renderProg();
+}
+
+// +/- semaines ou jours (réutilise addWeek/removeWeek/addDay/removeDay)
+function progStep(kind, delta) {
+  if (kind === 'w') {
+    if (delta > 0) addWeek();
+    else { if (weekCount <= 1) return; currentWeek = weekCount; removeWeek(); }
+  } else {
+    if (delta > 0) addDay();
+    else { if (dayCount <= 1) return; currentDay = dayCount; removeDay(); }
+  }
+  renderProg();
+}
+
+function progRename(d, val) {
+  if (!trainingData.days[d]) trainingData.days[d] = { label: `Jour ${d}`, exercises: [] };
+  const v = String(val || '').trim();
+  trainingData.days[d].label = v ? `Jour ${d} — ${v}` : `Jour ${d}`;
+  persistTraining();
+  renderTraining();
+}
+
+// Ouvre Entraînement sur la semaine / le jour choisis
+function progOpen(w, d) {
+  currentWeek = w; currentDay = d; currentViewingExtra = false;
+  renderSelectors();
+  renderTraining();
+  showTab('training');
+  window.scrollTo(0, 0);
+}
+
+// Copie les objectifs (séries / reps / charge, jamais le réalisé) d'une semaine vers une autre
+function progCopyWeek(src) {
+  const raw = prompt(`Copier les objectifs de S${src} vers quelle semaine ? (1 à ${weekCount}, ou « toutes »)`, src < weekCount ? String(src + 1) : '');
+  if (raw === null) return;
+  const t = raw.trim().toLowerCase();
+  const targets = t === 'toutes' || t === 'tout'
+    ? Array.from({ length: weekCount }, (_, i) => i + 1).filter(w => w !== src)
+    : [parseInt(t, 10)].filter(w => w >= 1 && w <= weekCount && w !== src);
+  if (!targets.length) { _progToast('Semaine invalide'); return; }
+  if (!confirm(`Écraser les objectifs de ${targets.map(w => 'S' + w).join(', ')} avec ceux de S${src} ?`)) return;
+  Object.values(trainingData.days).forEach(day => (day.exercises || []).forEach(ex => {
+    const s = (ex.weeks && ex.weeks[src - 1]) || {};
+    targets.forEach(w => {
+      while (ex.weeks.length < w) ex.weeks.push({ series: '', reps: '', charge: '', done: '' });
+      const dst = ex.weeks[w - 1];
+      dst.series = s.series ?? ''; dst.reps = s.reps ?? ''; dst.charge = s.charge ?? '';
+    });
+  }));
+  persistTraining();
+  renderTraining();
+  _progToast('Objectifs copiés ✓');
+}
+
+function _progToast(msg) {
+  document.querySelectorAll('.prog-toast').forEach(n => n.remove());
+  const t = document.createElement('div');
+  t.className = 'prog-toast';
+  t.setAttribute('role', 'status');
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2200);
+}
+
+// Garde Programmation à jour quand le plan est redessiné (changement d'élève, +/- jour…)
+(function () {
+  const _rt0 = renderTraining;
+  renderTraining = function () {
+    const r = _rt0.apply(this, arguments);
+    if (typeof currentTab !== 'undefined' && currentTab === 'programming') renderProg();
+    return r;
+  };
+})();
+
+// ── Création / modification d'exercice (page plein écran) ────
+let _exn = null;
+
+const _PI_MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3"/></svg>';
+
+// idx (optionnel) : index d'un exercice existant du jour → mode modification
+function openExerciseCreator(day, idx) {
+  if (typeof isCoach !== 'function' || !isCoach()) return;
+  if (!activeStudentId()) { _progToast('Choisis d\'abord un élève'); return; }
+  if (document.getElementById('exnew-overlay')) return;
+  const d = Math.min(Math.max(parseInt(day, 10) || 1, 1), dayCount);
+  const src = (idx !== undefined && idx !== null && trainingData.days[d]) ? trainingData.days[d].exercises[idx] : null;
+  _exn = { day: d, idx: src ? idx : null, src: src || null, voice: null, rec: null, yt: src ? (ytUrlFor(src) || '') : '', ytOpen: false };
+  if (src) {
+    const vk = d + '_' + src.name;
+    _exn.origVoiceKey = vk;
+    if (savedVoice[vk]) _exn.voice = { dataUrl: savedVoice[vk], existing: true };
+  }
+  const ov = document.createElement('div');
+  ov.id = 'exnew-overlay';
+  ov.className = 'exn';
+  ov.setAttribute('role', 'dialog');
+  ov.setAttribute('aria-label', src ? 'Modifier l\'exercice' : 'Nouvel exercice');
+  ov.innerHTML = `
+    <div class="exn-top">
+      <button class="exn-round" onclick="closeExerciseCreator()" aria-label="Retour">${_PI.back}</button>
+      <h1>${src ? 'Modifier l\'exercice' : 'Nouvel exercice'}</h1>
+      <span class="exn-pill" id="exn-num"></span>
+    </div>
+    <div class="exn-body">
+      <div class="exn-day" id="exn-dayname"></div>
+      <input id="exn-name" class="exn-name" type="text" placeholder="Nom de l'exercice" autocomplete="off" maxlength="80">
+      <div class="exn-sec"><h2>Objectif</h2><span>Base · semaine 1</span></div>
+      <div class="exn-card">
+        <div class="exn-t3">
+          <div class="exn-tile"><span class="exn-lb">Séries</span>
+            <input id="exn-series" type="number" inputmode="numeric" min="1" max="12" value="3" oninput="exnSync()">
+            <div class="exn-pm"><button onclick="exnSeries(-1)" aria-label="Moins de séries">${_PI.minus}</button><button class="p" onclick="exnSeries(1)" aria-label="Plus de séries">${_PI.plus}</button></div></div>
+          <div class="exn-tile"><span class="exn-lb">Reps</span>
+            <input id="exn-reps" type="text" inputmode="text" value="10-12" maxlength="12" aria-label="Répétitions" oninput="exnSync()">
+            <span class="exn-sub">ex. 8-10</span></div>
+        </div>
+        <label class="exn-chg"><span class="exn-lb">Charge cible (kg)</span><input id="exn-charge" type="text" inputmode="decimal" placeholder="ex. 25-35" maxlength="12" oninput="exnSync()"></label>
+      </div>
+      <div class="exn-sec"><h2>Progression · <span id="exn-wc"></span></h2><span>Touche une semaine pour l'exclure</span></div>
+      <div class="exn-card">
+        <div class="exn-whead"><span></span><span>Séries</span><span>Reps</span><span>Charge</span></div>
+        <div id="exn-weeks" class="exn-weeks"></div>
+      </div>
+      <div class="exn-sec"><h2>Consignes</h2></div>
+      <div class="exn-card">
+        <textarea id="exn-tips" class="exn-ta" placeholder="Ex. Banc à 30°, coudes à 45°, descente contrôlée sur 2 s." rows="3"></textarea>
+        <div class="exn-vid" id="exn-vid"></div>
+        <div class="exn-voice" id="exn-voice"></div>
+      </div>
+    </div>
+    <div class="exn-foot">
+      <button class="exn-btn" onclick="exnSave()">${_PI.check}<span>Enregistrer</span></button>
+    </div>`;
+  document.body.appendChild(ov);
+  document.getElementById('exn-wc').textContent = `${weekCount} semaine${weekCount > 1 ? 's' : ''}`;
+  if (src) {
+    const w0 = (src.weeks && src.weeks[0]) || {};
+    document.getElementById('exn-name').value = src.name || '';
+    if (w0.series !== '' && w0.series != null) document.getElementById('exn-series').value = w0.series;
+    if (w0.reps !== '' && w0.reps != null) document.getElementById('exn-reps').value = w0.reps;
+    document.getElementById('exn-charge').value = w0.charge ?? '';
+    document.getElementById('exn-tips').value = src.tips || '';
+  }
+  _exnRenderHead();
+  _exnBuildRows();
+  _exnRenderVid();
+  _exnRenderVoice();
+  setTimeout(() => { const n = document.getElementById('exn-name'); if (n && !src) n.focus(); }, 120);
+}
+
+function closeExerciseCreator() {
+  if (_exn && _exn.rec) { try { _exn.rec.mr.onstop = null; _exn.rec.mr.stop(); _exn.rec.stream.getTracks().forEach(t => t.stop()); } catch (_) {} }
+  const ov = document.getElementById('exnew-overlay');
+  if (ov) ov.remove();
+  _exn = null;
+}
+
+function _exnRenderHead() {
+  if (!_exn) return;
+  const day = trainingData.days[_exn.day] || { label: '', exercises: [] };
+  const short = _dayShort(day.label, _exn.day);
+  document.getElementById('exn-dayname').innerHTML = `<b>Jour ${_exn.day}</b>` + (short === `Jour ${_exn.day}` ? '' : ` · ${h(short)}`);
+  document.getElementById('exn-num').textContent = 'N° ' + (_exn.idx !== null ? _exn.idx + 1 : (day.exercises || []).length + 1);
+}
+
+function _exnBase() {
+  return {
+    series: parseInt(document.getElementById('exn-series').value, 10) || 3,
+    reps:   _parsePlanValue(document.getElementById('exn-reps').value.trim()),
+    charge: _parsePlanValue(document.getElementById('exn-charge').value.trim().replace(',', '.')),
+  };
+}
+
+function exnSeries(delta) {
+  const el = document.getElementById('exn-series');
+  el.value = Math.min(12, Math.max(1, (parseInt(el.value, 10) || 3) + delta));
+  exnSync();
+}
+
+// Grille de progression : toujours visible, une ligne par semaine, valeurs de base par défaut
+function _exnBuildRows() {
+  const b = _exnBase();
+  const ws = (_exn && _exn.src && _exn.src.weeks) || [];
+  let html = '';
+  for (let w = 1; w <= weekCount; w++) {
+    const xe = ws[w - 1];
+    const x = w > 1 ? xe : null;             // semaine existante (mode modification)
+    const off = !!_exn.src && !!xe && !_exInWeek(_exn.src, w); // semaine où l'exercice n'est pas prévu
+    const val = f => off ? '' : h(String(x ? (x[f] != null ? x[f] : '') : b[f]));
+    const dis = (w === 1 || off) ? 'disabled' : `oninput="this.dataset.d=1"${x ? ' data-d="1"' : ''}`;
+    html += `<div class="exn-wrow${w === 1 ? ' base' : ''}${off ? ' off' : ''}" data-w="${w}">
+      <button type="button" class="exn-wtg${off ? '' : ' on'}" onclick="exnWeekToggle(${w})" aria-pressed="${off ? 'false' : 'true'}" aria-label="Exercice prévu en semaine ${w}">S${w}</button>
+      <input data-f="series" data-w="${w}" type="number" inputmode="numeric" min="1" max="12" value="${val('series')}" ${dis} aria-label="Séries S${w}">
+      <input data-f="reps" data-w="${w}" type="text" value="${val('reps')}" maxlength="12" ${dis} aria-label="Reps S${w}">
+      <input data-f="charge" data-w="${w}" type="text" inputmode="decimal" value="${val('charge')}" placeholder="kg" maxlength="12" ${dis} aria-label="Charge S${w}"></div>`;
+  }
+  document.getElementById('exn-weeks').innerHTML = html;
+}
+
+// Inclure / exclure l'exercice d'une semaine
+function exnWeekToggle(w) {
+  const row = document.querySelector(`#exn-weeks .exn-wrow[data-w="${w}"]`);
+  if (!row) return;
+  const nowOff = !row.classList.contains('off');
+  row.classList.toggle('off', nowOff);
+  const btn = row.querySelector('.exn-wtg');
+  btn.classList.toggle('on', !nowOff);
+  btn.setAttribute('aria-pressed', nowOff ? 'false' : 'true');
+  const b = _exnBase();
+  row.querySelectorAll('input').forEach(inp => {
+    if (nowOff) { inp.value = ''; inp.disabled = true; delete inp.dataset.d; }
+    else {
+      inp.value = String(b[inp.dataset.f]);
+      inp.disabled = (w === 1);
+      if (w !== 1) { inp.setAttribute('oninput', 'this.dataset.d=1'); }
+    }
+  });
+}
+
+// Quand la base change, les semaines non modifiées à la main suivent
+function exnSync() {
+  const b = _exnBase();
+  document.querySelectorAll('#exn-weeks input').forEach(inp => {
+    if (inp.closest('.exn-wrow.off')) return;
+    if (inp.dataset.w !== '1' && inp.dataset.d) return;
+    inp.value = String(b[inp.dataset.f]);
+  });
+}
+
+// ── Lien vidéo : même logique que le badge « + Vidéo » de l'onglet Entraînement ──
+function _exnRenderVid() {
+  const box = document.getElementById('exn-vid');
+  if (!box || !_exn) return;
+  const has = !!_exn.yt;
+  box.innerHTML = `<button class="exn-vidbtn${has ? ' has' : ''}" onclick="exnVidToggle()" aria-expanded="${_exn.ytOpen ? 'true' : 'false'}">${has ? '▶ Vidéo (modifier)' : '+ Vidéo'}</button>`
+    + (_exn.ytOpen ? `<div class="exn-vidpanel"><input id="exn-yt" type="url" inputmode="url" placeholder="Colle le lien YouTube" autocomplete="off" value="${h(_exn.yt)}"><button class="exn-vidok" onclick="exnVidSave()">OK</button></div>` : '');
+  if (_exn.ytOpen) { const i = document.getElementById('exn-yt'); if (i) i.focus(); }
+}
+function exnVidToggle() { if (!_exn) return; _exn.ytOpen = !_exn.ytOpen; _exnRenderVid(); }
+function exnVidSave() {
+  const i = document.getElementById('exn-yt');
+  const url = (i ? i.value : '').trim();
+  if (url && (!_YT_SAFE.test(url) || !extractYoutubeId(url))) { _progToast('Lien YouTube non reconnu (https://youtube.com/… ou youtu.be/…)'); if (i) i.focus(); return; }
+  _exn.yt = url;
+  _exn.ytOpen = false;
+  _exnRenderVid();
+}
+
+// ── Note vocale (même stockage que les notes d'exercice : clé « jour_nom ») ──
+function _exnRenderVoice() {
+  const box = document.getElementById('exn-voice');
+  if (!box || !_exn) return;
+  if (_exn.rec) {
+    box.innerHTML = `<button class="exn-vbtn rec" onclick="exnVoiceStop()">■ Arrêter l'enregistrement</button><span class="exn-vrec">● Enregistrement…</span>`;
+  } else if (_exn.voice) {
+    box.innerHTML = `<audio controls preload="metadata" src="${_exn.voice.dataUrl || ''}"></audio><button class="exn-vdel" onclick="exnVoiceDelete()" aria-label="Supprimer la note vocale">✕</button>`;
+  } else {
+    box.innerHTML = `<button class="exn-vbtn" onclick="exnVoiceStart()">${_PI_MIC}<span>Note vocale</span></button>`;
+  }
+}
+
+function exnVoiceStart() {
+  if (!_exn || _exn.rec) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    alert('Microphone non disponible sur cet appareil.');
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+    if (!_exn) { stream.getTracks().forEach(t => t.stop()); return; }
+    const mime = _bestAudioMime();
+    const chunks = [];
+    const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    const actualMime = mr.mimeType || mime || 'audio/webm';
+    mr.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    mr.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (!_exn) return;
+      const blob = new Blob(chunks, { type: actualMime });
+      _exn.rec = null;
+      const reader = new FileReader();
+      reader.onload = () => { if (_exn) { _exn.voice = { blob, mime: actualMime, dataUrl: reader.result }; _exnRenderVoice(); } };
+      reader.readAsDataURL(blob);
+    };
+    mr.start();
+    _exn.rec = { mr, stream };
+    _exnRenderVoice();
+  }).catch(err => {
+    alert(err && err.name === 'NotAllowedError'
+      ? 'Accès au microphone refusé. Vérifie les permissions dans les réglages.'
+      : 'Microphone non accessible : ' + (err && err.message || err));
+  });
+}
+
+function exnVoiceStop() { if (_exn && _exn.rec) _exn.rec.mr.stop(); }
+function exnVoiceDelete() { if (_exn) { _exn.voice = null; _exnRenderVoice(); } }
+
+function exnSave() {
+  if (!_exn) return;
+  if (_exn.rec) { _progToast('Arrête d\'abord l\'enregistrement'); return; }
+  const nameEl = document.getElementById('exn-name');
+  const name = nameEl.value.trim();
+  if (!name) { nameEl.focus(); nameEl.classList.add('err'); _progToast('Donne un nom à l\'exercice'); return; }
+  nameEl.classList.remove('err');
+  // lien en cours de saisie mais pas encore validé par « OK »
+  if (_exn.ytOpen) { exnVidSave(); if (_exn.ytOpen) return; }
+  const yt = _exn.yt || '';
+
+  if (document.querySelectorAll('#exn-weeks .exn-wrow:not(.off)').length === 0) { _progToast('Inclus l\'exercice dans au moins une semaine'); return; }
+  const base = _exnBase();
+  const old = _exn.src;
+  const oldName = old ? old.name : null;
+  const weeks = [];
+  for (let w = 1; w <= weekCount; w++) {
+    let s = base.series, r = base.reps, c = base.charge;
+    if (w === 1 && document.querySelector('#exn-weeks .exn-wrow[data-w="1"].off')) { s = ''; r = ''; c = ''; }
+    if (w > 1) {
+      const q = f => document.querySelector(`#exn-weeks input[data-f="${f}"][data-w="${w}"]`);
+      const rs = q('series').value.trim(), rr = q('reps').value.trim(), rc = q('charge').value.trim();
+      if (q('series').closest('.exn-wrow.off') || (!rs && !rr && !rc)) { s = ''; r = ''; c = ''; }   // semaine sans cet exercice
+      else {
+        s = parseInt(rs, 10) || base.series;
+        r = _parsePlanValue(rr);
+        c = _parsePlanValue(rc.replace(',', '.'));
+      }
+    }
+    const done = old && old.weeks && old.weeks[w - 1] ? old.weeks[w - 1].done : '';
+    weeks.push({ series: s, reps: r, charge: c, done: done ?? '' });
+  }
+  // semaines au-delà de weekCount conservées telles quelles (mode modification)
+  if (old && old.weeks && old.weeks.length > weekCount) old.weeks.slice(weekCount).forEach(x => weeks.push(x));
+
+  const ex = old || {};
+  ex.name = name;
+  ex.tips = document.getElementById('exn-tips').value.trim();
+  ex.weeks = weeks;
+  if (yt) {
+    ex.youtube_url = yt;
+    savedYoutube[name] = yt;
+  } else if (old) {
+    ex.youtube_url = null;
+    delete savedYoutube[name];
+  }
+  if (oldName && oldName !== name) delete savedYoutube[oldName];
+  localStorage.setItem(pk('youtube'), JSON.stringify(savedYoutube));
+
+  if (!trainingData.days[_exn.day]) trainingData.days[_exn.day] = { label: `Jour ${_exn.day}`, exercises: [] };
+  if (!old) trainingData.days[_exn.day].exercises.push(ex);
+
+  // Note vocale
+  const newKey = _exn.day + '_' + name;
+  const oldKey = _exn.origVoiceKey;
+  const v = _exn.voice;
+  if (v && v.blob) {
+    savedVoice[newKey] = v.dataUrl || savedVoice[newKey];
+    _uploadVoiceToSupabase(v.blob, v.mime, newKey);
+    if (oldKey && oldKey !== newKey) { delete savedVoice[oldKey]; _deleteVoiceFromSupabase(oldKey); }
+  } else if (v && v.existing) {
+    if (oldKey && oldKey !== newKey) {      // exercice renommé : on déplace la note
+      const url = savedVoice[oldKey];
+      savedVoice[newKey] = url;
+      delete savedVoice[oldKey];
+      fetch(url).then(r => r.blob()).then(b => { _uploadVoiceToSupabase(b, b.type || 'audio/webm', newKey); _deleteVoiceFromSupabase(oldKey); }).catch(() => {});
+    }
+  } else if (oldKey && savedVoice[oldKey]) { // note supprimée
+    delete savedVoice[oldKey];
+    _deleteVoiceFromSupabase(oldKey);
+  }
+  localStorage.setItem(pk('voice'), JSON.stringify(savedVoice));
+
+  persistTraining();
+  renderTraining();
+  closeExerciseCreator();
+  _progToast(`« ${name} » ${old ? 'modifié' : 'ajouté'} ✓`);
+}
