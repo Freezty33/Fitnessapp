@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no, maximum-scale=1.0, minimum-scale=1.0">
-<title>Max Fit — Coaching</title>
+<title>Strive — Coaching</title>
 <link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#C8FF00">
+<meta name="theme-color" content="#14100D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Max Fit">
+<meta name="apple-mobile-web-app-title" content="Strive">
 <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 <script src="chart.min.js"></script>
 <script src="supabase.js"></script>
 </head>
@@ -23,7 +24,7 @@
     <div class="header-left">
       <div class="logo" id="profile-wrap">
         <button class="logo-btn" id="logo-btn" onclick="toggleProfileMenu()" title="Changer de profil">
-          LOUIS<span>FIT</span>
+          <img class="logo-mark" src="/icons/strive-mark.png" alt="" width="26" height="26"><span class="logo-word">STRIVE</span>
         </button>
         <div class="profile-menu" id="profile-menu"></div>
       </div>
@@ -36,7 +37,7 @@
         <div class="student-switcher" id="student-switcher">
           <button class="student-switcher-pill" id="student-switcher-btn" onclick="_toggleStudentDropdown()">
             <span id="student-switcher-label">—</span>
-            <svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="#888" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <svg width="10" height="6" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
           <div class="student-switcher-dropdown" id="student-switcher-dropdown"></div>
         </div>
@@ -45,11 +46,13 @@
       </div>
     </div>
     <nav class="nav" id="main-nav">
-      <button class="nav-btn active" onclick="showTab('training')">Plan d'Entraînement</button>
-      <button class="nav-btn" onclick="showTab('graphs')">Graphiques</button>
-      <button class="nav-btn" onclick="showTab('nutrition')">Plan Alimentaire</button>
-      <button class="nav-btn" onclick="showTab('photos')">Photos &amp; Mesures</button>
-      <button class="nav-btn" onclick="showTab('rdv')">Rendez-Vous</button>
+      <button class="nav-btn coach-only" data-tab="programming" onclick="showTab('programming')">Programmation</button>
+      <button class="nav-btn active" data-tab="training" onclick="showTab('training')">Plan d'Entraînement</button>
+      <button class="nav-btn" data-tab="graphs" onclick="showTab('graphs')">Graphiques</button>
+      <button class="nav-btn" data-tab="nutrition" onclick="showTab('nutrition')">Plan Alimentaire</button>
+      <button class="nav-btn" data-tab="photos" onclick="showTab('photos')">Photos &amp; Mesures</button>
+      <button class="nav-btn" data-tab="rdv" onclick="showTab('rdv')">Rendez-Vous</button>
+      <button class="nav-btn nav-theme-btn" id="btn-theme" onclick="openThemePicker()" title="Apparence" aria-label="Apparence">🎨</button>
       <button class="btn-mobile-preview" id="btn-mobile-preview" onclick="toggleMobilePreview()" title="Aperçu mobile">📱 Mobile</button>
       <button class="nav-btn" id="btn-signout" style="display:none" onclick="signOut()">Déconnexion</button>
     </nav>
@@ -70,17 +73,19 @@
           <button onclick="_confirmDeleteStudent();closeMobileNav()" class="coach-delete-btn">🗑</button>
         </div>
       </div>
-      <button class="nav-drawer-btn active" onclick="showTab('training');closeMobileNav()">Plan d'Entraînement</button>
-      <button class="nav-drawer-btn" onclick="showTab('graphs');closeMobileNav()">Graphiques</button>
-      <button class="nav-drawer-btn" onclick="showTab('nutrition');closeMobileNav()">Plan Alimentaire</button>
-      <button class="nav-drawer-btn" onclick="showTab('photos');closeMobileNav()">Photos &amp; Mesures</button>
-      <button class="nav-drawer-btn" onclick="showTab('rdv');closeMobileNav()">Rendez-Vous</button>
+      <button class="nav-drawer-btn coach-only" data-tab="programming" onclick="showTab('programming');closeMobileNav()">Programmation</button>
+      <button class="nav-drawer-btn active" data-tab="training" onclick="showTab('training');closeMobileNav()">Plan d'Entraînement</button>
+      <button class="nav-drawer-btn" data-tab="graphs" onclick="showTab('graphs');closeMobileNav()">Graphiques</button>
+      <button class="nav-drawer-btn" data-tab="nutrition" onclick="showTab('nutrition');closeMobileNav()">Plan Alimentaire</button>
+      <button class="nav-drawer-btn" data-tab="photos" onclick="showTab('photos');closeMobileNav()">Photos &amp; Mesures</button>
+      <button class="nav-drawer-btn" data-tab="rdv" onclick="showTab('rdv');closeMobileNav()">Rendez-Vous</button>
+      <button class="nav-drawer-btn" id="btn-theme-mobile" onclick="openThemePicker();closeMobileNav()">🎨 Apparence</button>
       <button class="nav-drawer-btn" id="btn-signout-mobile" style="display:none" onclick="signOut();closeMobileNav()">Déconnexion</button>
     </div>
   </div>
 </header>
 
-<div id="viewing-banner" style="display:none;background:#C8FF00;color:#111;font-weight:600;text-align:center;padding:6px 12px;font-size:13px"></div>
+<div id="viewing-banner" style="display:none;background:var(--accent);color:var(--on-accent);font-weight:600;text-align:center;padding:6px 12px;font-size:13px"></div>
 
 <!-- TAB: TRAINING -->
 <div id="tab-training" class="tab-content active">
@@ -160,23 +165,14 @@
 </div>
 
 <!-- TAB: GRAPHS -->
+<div id="tab-programming" class="tab-content"><div id="prog-root"></div></div>
+
 <div id="tab-graphs" class="tab-content">
-  <section class="hero-coach hero-coach-slim">
-    <div class="hero-coach-bg">
-      <img src="coach2.png" alt="Coach" class="coach-img coach-img-center">
-      <div class="hero-coach-overlay"></div>
-    </div>
-    <div class="hero-coach-content">
-      <div class="hero-text">
-        <span class="hero-label">Suivi</span>
-        <h1>Mes <span class="accent">Progressions</span></h1>
-        <p>Évolution semaine par semaine</p>
-      </div>
-    </div>
-  </section>
+  <h1 class="nut-h1">Stats</h1>
+  <div class="kp3" id="stats-kpis"></div>
 
   <div class="exercise-progress-section">
-    <h2>Progression par Exercice</h2>
+    <h2>Progression par exercice</h2>
     <div class="exercise-selector">
       <select id="exercise-select" onchange="updateExerciseChart()">
         <option value="Abdos à la poulie/crunch">Abdos à la poulie/crunch</option>
@@ -207,11 +203,11 @@
 
   <!-- VOLUME LOAD GRAPHS -->
   <div class="volume-section">
-    <h2>Volume de Charge par Groupe Musculaire</h2>
+    <h2>Volume de charge</h2>
     <p class="volume-formula">Volume = Poids × Répétitions × Séries — par semaine</p>
     <div class="volume-controls">
       <div class="vol-select-group">
-        <label>Groupe musculaire</label>
+        <label hidden>Groupe musculaire</label>
         <select id="vol-muscle-select" onchange="updateVolumeChart()">
           <option value="all">Tous</option>
           <option value="Dos / Biceps">Dos / Biceps</option>
@@ -224,11 +220,14 @@
     <div class="graph-card full-width volume-chart-card">
       <canvas id="chart-volume"></canvas>
     </div>
+  </div>
+
+  <div class="volume-section vol-cum-section">
+    <h2>Volume cumulé par groupe</h2>
     <div class="volume-stacked-wrap">
-      <div class="graph-card full-width">
-        <h3>Volume Cumulé par Groupe (toutes semaines)</h3>
-        <canvas id="chart-volume-stacked"></canvas>
-      </div>
+      <div id="vol-hbar" class="hbar"></div>
+      <div id="vol-hbar-legend" class="hbar-lg"></div>
+      <canvas id="chart-volume-stacked" hidden></canvas>
     </div>
   </div>
 
@@ -237,22 +236,16 @@
 
 <!-- TAB: NUTRITION -->
 <div id="tab-nutrition" class="tab-content">
-  <section class="hero-coach hero-coach-slim">
-    <div class="hero-coach-bg">
-      <img src="coach1.png" alt="Coach" class="coach-img coach-img-center">
-      <div class="hero-coach-overlay"></div>
-    </div>
-    <div class="hero-coach-content">
-      <div class="hero-text">
-        <span class="hero-label">Nutrition</span>
-        <h1>Plan <span class="accent">Alimentaire</span></h1>
-        <p>Programme nutritionnel hebdomadaire</p>
-      </div>
-      <div class="hero-stats">
-        <div class="stat-card"><span class="stat-num" id="nut-day-kcal">—</span><span class="stat-label">kcal / jour</span></div>
-        <div class="stat-card"><span class="stat-num" id="nut-day-p">—</span><span class="stat-label">Protéines</span></div>
-        <div class="stat-card"><span class="stat-num" id="nut-day-g">—</span><span class="stat-label">Glucides</span></div>
-        <div class="stat-card"><span class="stat-num" id="nut-day-l">—</span><span class="stat-label">Lipides</span></div>
+  <h1 class="nut-h1">Nutrition</h1>
+  <section class="n-hero">
+    <span class="n-eyebrow">Plan alimentaire · <span id="nut-hero-day">Lundi</span></span>
+    <div class="n-hero-row">
+      <div class="kring"><div class="kring-in"><b id="nut-day-kcal">—</b><small>kcal/jour</small></div></div>
+      <div class="n-hero-side">
+        <div class="nut-macro-bar" id="nut-macro-bar" aria-hidden="true"><i class="mp"></i><i class="mg"></i><i class="ml"></i></div>
+        <div class="n-leg"><span class="n-dot mp"></span><span>Protéines</span><b id="nut-day-p">—</b></div>
+        <div class="n-leg"><span class="n-dot mg"></span><span>Glucides</span><b id="nut-day-g">—</b></div>
+        <div class="n-leg"><span class="n-dot ml"></span><span>Lipides</span><b id="nut-day-l">—</b></div>
       </div>
     </div>
   </section>
@@ -300,43 +293,22 @@
 </div>
 
 <!-- TAB: PHOTOS & MESURES -->
-<div id="tab-photos" class="tab-content">
+<div id="tab-photos" class="tab-content" data-ctab="photos">
 
-  <section class="hero-coach hero-coach-slim">
-    <div class="hero-coach-bg">
-      <img src="coach1.png" alt="Coach" class="coach-img coach-img-center">
-      <div class="hero-coach-overlay"></div>
-    </div>
-    <div class="hero-coach-content">
-      <div class="hero-text">
-        <span class="hero-label">Suivi Visuel</span>
-        <h1>Photos &amp; <span class="accent">Mesures</span></h1>
-        <p>Progression physique semaine par semaine</p>
-      </div>
-    </div>
-  </section>
+  <h1 class="nut-h1">Corps</h1>
+  <div class="seg corps-seg" id="corps-seg" role="tablist">
+    <button class="active" role="tab" onclick="showCorpsTab('photos')">Photos</button>
+    <button role="tab" onclick="showCorpsTab('compare')">Comparer</button>
+    <button role="tab" onclick="showCorpsTab('meas')">Mesures</button>
+    <button role="tab" onclick="showCorpsTab('hist')">Historique</button>
+  </div>
 
   <!-- PHOTO TIMELINE -->
   <div class="photos-section">
     <div class="photos-section-header">
-      <h2>Timeline Photos</h2>
+      <h2>Chronologie</h2>
       <div class="photo-week-selector">
-        <label>Semaine</label>
-        <select id="photo-week-select" onchange="renderPhotoTimeline()"></select>
-      </div>
-      <div class="photo-upload-btns">
-        <label class="btn-photo-upload" title="Avant">
-          Avant
-          <input type="file" accept="image/*" onchange="uploadPhoto(event,'front')" style="display:none">
-        </label>
-        <label class="btn-photo-upload" title="Côté">
-          Côté
-          <input type="file" accept="image/*" onchange="uploadPhoto(event,'side')" style="display:none">
-        </label>
-        <label class="btn-photo-upload" title="Dos">
-          Dos
-          <input type="file" accept="image/*" onchange="uploadPhoto(event,'back')" style="display:none">
-        </label>
+        <select id="photo-week-select" aria-label="Semaine" onchange="renderPhotoTimeline()"></select>
       </div>
     </div>
 
@@ -482,38 +454,38 @@
 
 <!-- BOTTOM TAB BAR — student mobile only, hidden on desktop via CSS -->
 <nav class="bottom-tab-bar" id="bottom-tab-bar" aria-label="Navigation principale">
+  <button class="btab coach-only" id="btab-programming" onclick="showTab('programming')" aria-label="Programmation">
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+    <span class="btab-label">Program.</span>
+  </button>
   <button class="btab active" id="btab-training" onclick="showTab('training')" aria-label="Entraînement">
-    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M6 5v14M18 5v14M3 8h3M18 8h3M3 16h3M18 16h3M9 12h6"/>
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>
     </svg>
     <span class="btab-label">Entraîn.</span>
     <span class="btab-dot" id="btab-dot-training"></span>
   </button>
   <button class="btab" id="btab-graphs" onclick="showTab('graphs')" aria-label="Statistiques">
-    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>
     </svg>
     <span class="btab-label">Stats</span>
   </button>
   <button class="btab" id="btab-nutrition" onclick="showTab('nutrition')" aria-label="Nutrition">
-    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M18 8h1a4 4 0 0 1 0 8h-1M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8zM6 1v3M10 1v3M14 1v3"/>
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 7c-2-2-6-1-6 4 0 4 3 9 6 9s6-5 6-9c0-5-4-6-6-4zM12 7c0-2 1-3 3-4"/>
     </svg>
     <span class="btab-label">Nutrition</span>
   </button>
   <button class="btab" id="btab-photos" onclick="showTab('photos')" aria-label="Corps">
-    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M20 7h-3a2 2 0 0 1-2-2V2"/>
-      <path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2H9z"/>
-      <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 100-8 4 4 0 000 8z"/>
     </svg>
     <span class="btab-label">Corps</span>
   </button>
   <button class="btab" id="btab-rdv" onclick="showTab('rdv')" aria-label="Rendez-Vous">
-    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-      <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
-      <line x1="3" y1="10" x2="21" y2="10"/>
+    <svg class="btab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/>
     </svg>
     <span class="btab-label">RDV</span>
   </button>
@@ -534,12 +506,12 @@
       if (document.getElementById('sw-update-toast')) return;
       const t = document.createElement('div');
       t.id = 'sw-update-toast';
-      t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:99999;background:#C8FF00;color:#111;font-weight:600;padding:12px 14px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 4px 20px rgba(0,0,0,.5)';
+      t.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:99999;background:var(--accent);color:var(--on-accent);font-weight:600;padding:12px 14px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 4px 20px rgba(0,0,0,.5)';
       const msg = document.createElement('span');
       msg.textContent = 'Nouvelle version disponible';
       const btn = document.createElement('button');
       btn.textContent = 'Actualiser';
-      btn.style.cssText = 'background:#111;color:#C8FF00;border:0;border-radius:8px;padding:8px 12px;font-weight:700';
+      btn.style.cssText = 'background:var(--on-accent);color:var(--accent);border:0;border-radius:8px;padding:8px 12px;font-weight:700';
       btn.onclick = () => worker.postMessage('SKIP_WAITING');
       t.appendChild(msg); t.appendChild(btn);
       document.body.appendChild(t);

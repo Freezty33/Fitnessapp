@@ -17,6 +17,9 @@ const PRECACHE = [
   '/offline.html',
   '/chart.min.js',
   '/supabase.js',
+  '/theme.js',
+  '/icons/strive-mark.png',
+  '/icons/strive-logo.png',
 ];
 
 // No automatic skipWaiting: a new version waits until the user taps
