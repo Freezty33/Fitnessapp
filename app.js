@@ -795,10 +795,16 @@ async function deleteTrainingPlan() {
   Object.values(trainingData.days).forEach(day => { day.exercises = []; });
   persistTraining();
 
+  // Stats : l'historique en mémoire (logs de l'élève) doit disparaître avec le plan
+  _statsLogs = [];
+  _bilanExpanded.clear();
+
   renderSelectors();
   renderTraining();
   updateKPIs();
   if (typeof _updateTrainingTabDot === 'function') _updateTrainingTabDot();
+  if (typeof initCharts === 'function') initCharts();
+  if (typeof renderStatsKpis === 'function') renderStatsKpis();
 
   if (failedSteps.length) {
     alert('Plan supprimé. Erreur sur : ' + failedSteps.join(', ') + '. Vérifie la connexion et réessaie si besoin.');
