@@ -67,6 +67,8 @@ begin
         nullif(btrim(coalesce(s.w->>'charge','')), '') as t_charge
       from slot s
       where s.w is not null
+        -- a « réalisé » already stored in the plan (even '0') is the student's/coach's value: never touch it
+        and nullif(btrim(coalesce(s.w->>'done','')), '') is null
     ),
     calc as (
       select pl.*,
