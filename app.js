@@ -595,33 +595,48 @@ function showCorpsTab(k) {
   setTimeout(() => window.dispatchEvent(new Event('resize')), 50);
 }
 
+// Séances prévues vs réalisées (une séance = un jour d'une semaine), pour l'assiduité.
+function _statSessions(entries) {
+  const done = new Set(entries.filter(e => e.completed).map(e => e.day + '|' + e.week + '|' + e.name));
+  const out = [];
+  for (let d = 1; d <= dayCount; d++) {
+    const day = trainingData.days[d]; if (!day) continue;
+    const sw = day.startWeek || 1;
+    for (let w = Math.max(sw, 1); w <= weekCount; w++) {
+      const planned = (day.exercises || []).filter(ex => _exPlanned(ex, w - 1));
+      if (!planned.length) continue;
+      const fb = (workoutFeedback || {})[d + '_' + w];
+      out.push({
+        week: w, day: d, planned: planned.length,
+        done: planned.filter(ex => done.has(d + '|' + w + '|' + ex.name)).length,
+        bilan: !!(fb && (fb.rating > 0 || (fb.note || '').trim() || (fb.pain || []).length)),
+      });
+    }
+  }
+  return out;
+}
+
 function renderStatsKpis() {
   const el = document.getElementById('stats-kpis');
   if (!el) return;
-  // 1. plus forte progression de charge
-  let best = null;
-  const prog = _buildExerciseProgress();
-  Object.keys(prog).forEach(n => {
-    const v = prog[n].filter(x => x != null);
-    if (v.length > 1) { const d = v[v.length - 1] - v[0]; if (!best || d > best.d) best = { n, d, last: v[v.length - 1] }; }
-  });
-  // 2. volume : dernière semaine vs précédente
-  const vol = _computeVolumeData('all');
-  const tot = vol.labels.map((_, i) => vol.datasets.reduce((s, ds) => s + (ds.data[i] || 0), 0)).filter(x => x > 0);
-  let volTxt = '—', volSub = 'Volume';
-  if (tot.length) {
-    volTxt = Math.round(tot[tot.length - 1] / 1000 * 10) / 10 + ' t';
-    if (tot.length > 1 && tot[tot.length - 2]) {
-      const pc = Math.round((tot[tot.length - 1] / tot[tot.length - 2] - 1) * 100);
-      volSub = 'Volume · ' + (pc >= 0 ? '+' : '') + pc + ' %';
-    }
-  }
+  const entries = _statEntries();
+  const sessions = _statSessions(entries);
+  // « semaine en cours » = dernière semaine avec une activité (séance faite ou bilan)
+  const curWk = Math.max(1, ...sessions.filter(s => s.bilan || s.done > 0).map(s => s.week));
+  // 1. assiduité
+  const att = attendanceStats(sessions, curWk);
+  const attTxt = att.pct == null ? '—' : att.pct + ' %';
+  const attSub = att.pct == null ? 'Assiduité'
+    : `Assiduité · ${att.week.done}/${att.week.planned} cette sem.` + (att.streak > 1 ? ` · 🔥${att.streak}` : '');
+  // 2. records battus (30 derniers jours)
+  const since = new Date(Date.now() - 30 * 864e5).toLocaleDateString('sv');
+  const rec = recordsBeaten(entries, e => e.date ? e.date >= since : e.week >= curWk - 3);
   // 3. note moyenne
   const rs = Object.values(workoutFeedback || {}).map(f => f && f.rating).filter(r => r > 0);
   const avg = rs.length ? (rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1) : '—';
   el.innerHTML = `
-    <div><b>${best ? (best.d >= 0 ? '+' : '') + Math.round(best.d * 10) / 10 + ' kg' : '—'}</b><span>${best ? h(best.n) : 'Meilleure progression'}</span></div>
-    <div><b>${volTxt}</b><span>${volSub}</span></div>
+    <div><b>${attTxt}</b><span>${h(attSub)}</span></div>
+    <div><b>${rec.count}${rec.count ? ' 🏆' : ''}</b><span>Records battus · 30 j</span></div>
     <div><b>${avg}${avg !== '—' ? ' ★' : ''}</b><span>Note moyenne</span></div>`;
 }
 
@@ -1582,6 +1597,82 @@ function saveWmCharge() {
   _syncWmLog();
 }
 
+// ── Auto-complétion au bilan de séance ──────────────────────────
+// À l'enregistrement du bilan (élève), les exercices prévus ce jour-là sans « réalisé » sont
+// complétés avec les valeurs prévues (séries × reps) ; la charge vide reprend la dernière charge
+// réellement faite. Une saisie de l'élève n'est jamais écrasée. Annulable via le toast.
+function _writeAutoLog(ex, w, dayId, wIdx, completed, notes) {
+  if (typeof activeStudentId !== 'function' || !activeStudentId()) return;
+  saveExerciseLog(activeStudentId(), {
+    exercise_name: ex.name,
+    day_number:    dayId,
+    done_value:    String(w.done ?? ''),
+    week_number:   wIdx + 1,
+    logged_date:   localDate(),
+    series_done:   String(w.series || ''),
+    reps_done:     String(w.reps   || ''),
+    charge_kg:     chargeNum(w.charge) || null,
+    completed,
+    notes,
+  });
+}
+
+function _autoCompleteDay(fbKey) {
+  if (typeof isCoach === 'function' && isCoach()) return;     // le coach ne coche pas à la place de l'élève
+  const [dayId, week] = String(fbKey).split('_').map(Number);
+  const wIdx = week - 1;
+  const day = trainingData.days[dayId];
+  if (!day || !(wIdx >= 0)) return;
+  const changes = [];
+  (day.exercises || []).forEach(ex => {
+    if (!_exPlanned(ex, wIdx)) return;
+    if (!ex.weeks) ex.weeks = [];
+    while (ex.weeks.length <= wIdx) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
+    const w = ex.weeks[wIdx];
+    const prev = _prevPerformance(ex, wIdx);
+    const { patch } = autoFillWeek(w, prev ? prev.charge : '');
+    if (!Object.keys(patch).length) return;
+    changes.push({ ex, w, before: { done: w.done ?? '', charge: w.charge ?? '' } });
+    Object.assign(w, patch);
+  });
+  if (!changes.length) return;
+  persistTraining();
+  changes.forEach(c => _writeAutoLog(c.ex, c.w, dayId, wIdx, true, 'auto-bilan'));
+  updateKPIs();
+  _updateTrainingTabDot();
+  renderTraining();
+  _undoToast(`${changes.length} exercice${changes.length > 1 ? 's' : ''} complété${changes.length > 1 ? 's' : ''} avec les valeurs prévues`, () => {
+    changes.forEach(c => {
+      c.w.done = c.before.done; c.w.charge = c.before.charge;
+      _writeAutoLog(c.ex, c.w, dayId, wIdx, String(c.w.done || '').trim() !== '', '');
+    });
+    persistTraining();
+    updateKPIs();
+    _updateTrainingTabDot();
+    renderTraining();
+    _renderSeanceFooter(fbKey);
+    if (typeof currentTab !== 'undefined' && currentTab === 'graphs' && typeof initCharts === 'function') initCharts();
+  });
+}
+
+// Toast avec action « Annuler » (≈ 8 s)
+function _undoToast(msg, onUndo) {
+  document.querySelectorAll('.prog-toast').forEach(n => n.remove());
+  const t = document.createElement('div');
+  t.className = 'prog-toast undo-toast';
+  t.setAttribute('role', 'status');
+  const span = document.createElement('span');
+  span.textContent = msg;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'undo-toast-btn';
+  b.textContent = 'Annuler';
+  let timer = setTimeout(() => t.remove(), 8000);
+  b.addEventListener('click', () => { clearTimeout(timer); t.remove(); onUndo(); });
+  t.appendChild(span); t.appendChild(b);
+  document.body.appendChild(t);
+}
+
 function saveWmDone() {
   if (!_wm) return;
   const { exercises, wIdx, current } = _wm;
@@ -2399,6 +2490,7 @@ function openBilanOverlay(fbKey) {
     localStorage.setItem(pk('feedback'), JSON.stringify(workoutFeedback));
     _saveFeedbackToSupabase(fbKey, fb);
     overlay.remove();
+    _autoCompleteDay(fbKey);     // comble les « réalisé » manquants du jour (élève, sans écraser)
     _renderSeanceFooter(fbKey);
   });
 
@@ -3002,6 +3094,9 @@ function initCharts() {
   renderBilanHistory();
 }
 
+const _bilanExpanded = new Set();   // semaines dépliées dans « Historique des bilans » (tout est replié par défaut)
+function bilanToggleWeek(w) { if (_bilanExpanded.has(w)) _bilanExpanded.delete(w); else _bilanExpanded.add(w); renderBilanHistory(); }
+
 function renderBilanHistory() {
   const section = document.getElementById('bilan-history-section');
   if (!section) return;
@@ -3088,11 +3183,9 @@ function renderBilanHistory() {
     }
   });
 
-  // --- Cards timeline ---
-  const timeline = document.createElement('div');
-  timeline.className = 'bilan-timeline';
-
-  entries.forEach(({ day, week, fb }) => {
+  // --- Un bloc repliable par semaine (même principe que « Jours de la semaine » en Programmation) ---
+  const weeksWith = [...new Set(entries.map(e => e.week))].sort((a, b) => a - b);
+  const mkCard = ({ day, week, fb }, idx, arr) => {
     const card = document.createElement('div');
     card.className = 'bilan-hist-card';
 
@@ -3166,9 +3259,10 @@ function renderBilanHistory() {
     }
 
     // Collapse/expand toggle
-    let open = false;
+    let open = idx === arr.length - 1;   // dernière séance de la semaine dépliée
     cardHead.style.cursor = 'pointer';
-    body.style.display = 'none';
+    body.style.display = open ? 'block' : 'none';
+    card.classList.toggle('bhc-open', open);
     cardHead.addEventListener('click', () => {
       open = !open;
       body.style.display = open ? 'block' : 'none';
@@ -3176,29 +3270,68 @@ function renderBilanHistory() {
     });
 
     card.appendChild(body);
-    timeline.appendChild(card);
-  });
+    return card;
+  };
 
-  wrap.appendChild(timeline);
+  const list = document.createElement('div');
+  list.className = 'pg-card pg-days bh-weeks';
+  weeksWith.forEach(w => {
+    const weekEntries = entries.filter(e => e.week === w);
+    const wRated = weekEntries.filter(e => e.fb.rating > 0);
+    const avg = wRated.length ? (wRated.reduce((a, e) => a + e.fb.rating, 0) / wRated.length).toFixed(1) : '';
+    const isOpen = _bilanExpanded.has(w);
+
+    const blk = document.createElement('div');
+    blk.className = 'pg-dayblk bh-wblk';
+    const row = document.createElement('div');
+    row.className = 'pg-day';
+    const num = document.createElement('span');
+    num.className = 'pg-dn';
+    num.textContent = w;
+    const title = document.createElement('button');
+    title.type = 'button';
+    title.className = 'bh-wtitle';
+    title.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    const t1 = document.createElement('b'); t1.textContent = 'Semaine ' + w;
+    title.appendChild(t1);
+    if (avg) { const t2 = document.createElement('small'); t2.textContent = 'ressenti moyen ' + avg + ' ★'; title.appendChild(t2); }
+    const tg = document.createElement('button');
+    tg.type = 'button';
+    tg.className = 'pg-tg' + (isOpen ? ' open' : '');
+    tg.setAttribute('aria-label', (isOpen ? 'Replier' : 'Déplier') + ' la semaine ' + w);
+    tg.innerHTML = _PI.chev;
+    const cnt2 = document.createElement('button');
+    cnt2.type = 'button';
+    cnt2.className = 'pg-add bh-wcount';
+    cnt2.textContent = weekEntries.length;
+    cnt2.setAttribute('aria-label', weekEntries.length + ' séance' + (weekEntries.length > 1 ? 's' : '') + ' — ' + (isOpen ? 'replier' : 'déplier'));
+    [title, tg, cnt2].forEach(el => el.addEventListener('click', () => bilanToggleWeek(w)));
+    row.appendChild(num); row.appendChild(title); row.appendChild(tg); row.appendChild(cnt2);
+    blk.appendChild(row);
+
+    if (isOpen) {
+      const body = document.createElement('div');
+      body.className = 'bilan-timeline bh-wbody';
+      weekEntries.forEach((e, i, arr) => body.appendChild(mkCard(e, i, arr)));
+      blk.appendChild(body);
+    }
+    list.appendChild(blk);
+  });
+  wrap.appendChild(list);
   section.appendChild(wrap);
 }
 
+// Logs of the viewed student (all weeks), kept for the Stats tab.
+let _statsLogs = [];
+function _statEntries() { return buildStatEntries(_statsLogs, trainingData.days, weekCount); }
+
+// {exerciseName: [best charge of week 1, week 2, ...]} from what was actually done
 function _buildExerciseProgress() {
-  // Build {exerciseName: [chargeS1, chargeS2, ...]} from current trainingData
-  const map = {};
-  Object.values(trainingData.days).forEach(day => {
-    (day.exercises || []).forEach(ex => {
-      if (!ex.name) return;
-      if (!map[ex.name]) map[ex.name] = Array(weekCount).fill(null);
-      (ex.weeks || []).forEach((w, i) => {
-        if (i < weekCount) {
-          const v = chargeNum(w.charge) ?? NaN;
-          const isDone = w.done && String(w.done).trim() !== '' && String(w.done).trim() !== '—';
-          if (!isNaN(v) && v > 0 && isDone) map[ex.name][i] = v;
-        }
-      });
-    });
-  });
+  const map = progressByExercise(_statEntries(), weekCount);
+  // exercises of the plan without data still appear in the picklist
+  Object.values(trainingData.days).forEach(day => (day.exercises || []).forEach(ex => {
+    if (ex.name && !map[ex.name]) map[ex.name] = Array(weekCount).fill(null);
+  }));
   return map;
 }
 
@@ -3206,13 +3339,14 @@ function _refreshExerciseSelect() {
   const sel = document.getElementById('exercise-select');
   if (!sel) return;
   const current = sel.value;
-  const names = [];
-  Object.values(trainingData.days).forEach(day => {
-    (day.exercises || []).forEach(ex => { if (ex.name && !names.includes(ex.name)) names.push(ex.name); });
-  });
-  // Replace options while keeping any static ones that are still valid
-  const all = [...new Set([...names])];
-  sel.innerHTML = all.map(n => `<option value="${h(n)}"${n === current ? ' selected' : ''}>${h(n)}</option>`).join('');
+  const prog = _buildExerciseProgress();
+  const hasData = n => prog[n].some(v => v != null);
+  const names = Object.keys(prog).sort((a, b) => (hasData(b) - hasData(a)) || a.localeCompare(b, 'fr'));
+  const sig = names.map(n => n + (hasData(n) ? '+' : '-')).join('\u0001');
+  if (sel.dataset.sig === sig) return;      // unchanged: don't rebuild (keeps an open picker stable)
+  sel.innerHTML = names.map(n => `<option value="${h(n)}"${n === current ? ' selected' : ''}>${h(n)}${hasData(n) ? '' : ' (pas de données)'}</option>`).join('');
+  if (!names.includes(current) && names.length) sel.value = names[0];
+  sel.dataset.sig = sig;
 }
 
 function updateExerciseChart() {
@@ -3220,8 +3354,10 @@ function updateExerciseChart() {
   const sel    = document.getElementById('exercise-select');
   const exName = sel ? sel.value : '';
   const progress = _buildExerciseProgress();
-  const data   = (progress[exName] || []).slice(0, weekCount);
-  const labels = Array.from({ length: weekCount }, (_, i) => 'S' + (i + 1));
+  const full   = (progress[exName] || []).slice(0, weekCount);
+  const [from, to] = _dataWeekRange([full]);       // uniquement les semaines avec données
+  const data   = full.slice(from, to + 1);
+  const labels = Array.from({ length: to - from + 1 }, (_, i) => 'S' + (from + i + 1));
   const ctx    = document.getElementById('chart-exercise').getContext('2d');
   if (charts['chart-exercise']) charts['chart-exercise'].destroy();
   charts['chart-exercise'] = new Chart(ctx, {
@@ -4196,59 +4332,52 @@ function renderMeasurementHistory() {
 }
 
 // --- volume load ---
-const MUSCLE_GROUPS = {
-  'Dos / Biceps':         ['dos','biceps','tirage','low row','curl','lat pulldown','tractions'],
-  'Pectoraux / Triceps':  ['pectoral','tricep','couché','butterfly','chestpress','dips','extension'],
-  'Jambes':               ['jambe','squat','fente','leg','quad','hamstring'],
-  'Épaules / Dos':        ['épaule','shoulder','deltoid','élévation','incliné','crunch','erec'],
-};
-const _groupColors = {
-  'Dos / Biceps':        '#00D4FF',
-  'Pectoraux / Triceps': '#FF6B35',
-  get 'Jambes'() { return _tc('--accent'); },
-  'Épaules / Dos':       '#FF3CAC',
-  'Autre':               '#888',
-};
-
-function _getDayGroup(dayLabel) {
-  const lc = (dayLabel || '').toLowerCase();
-  for (const [group, kws] of Object.entries(MUSCLE_GROUPS)) {
-    if (kws.some(kw => lc.includes(kw))) return group;
-  }
-  return 'Autre';
+// Group = muscle group of the EXERCISE (deduced from its name, exercise-groups.js),
+// volume = charge × reps × séries of what was actually done (stats-core.js).
+// Première et dernière semaine (index 0-based) où au moins une série a une valeur > 0 ; [0,0] si rien.
+function _dataWeekRange(series) {
+  let from = Infinity, to = -1;
+  series.forEach(arr => (arr || []).forEach((v, i) => { if (v != null && Number(v) > 0) { if (i < from) from = i; if (i > to) to = i; } }));
+  return to < 0 ? [0, 0] : [from, to];
 }
 
 function _computeVolumeData(filterGroup) {
-  const groups = filterGroup === 'all' ? [...Object.keys(MUSCLE_GROUPS), 'Autre'] : [filterGroup];
-  const labels = Array.from({length: weekCount}, (_, i) => 'S' + (i + 1));
-  const datasets = groups.map(group => {
-    const weeklyVol = Array(weekCount).fill(0);
-    Object.values(trainingData.days).forEach(day => {
-      if (_getDayGroup(day.label || '') !== group) return;
-      (day.exercises || []).forEach(ex => {
-        (ex.weeks || []).forEach((w, wIdx) => {
-          if (wIdx >= weekCount) return;
-          const rawCharge = chargeNum(w.charge) ?? NaN;
-          // Bodyweight exercise (null charge): use last known bodyweight or 75kg fallback
-          const studentBW = parseFloat((savedProgress.poids || []).filter(v => v != null).at(-1)) || 75;
-          const charge = isNaN(rawCharge)
-            ? (w.charge == null && (parseFloat(w.series) || 0) > 0 ? studentBW : 0)
-            : rawCharge;
-          const repsStr = String(w.reps || '');
-          const reps = repsStr === 'max'
-            ? 10
-            : parseFloat(repsStr.split('-')[0].split('+')[0]) || 0;
-          const series = parseFloat(w.series) || 0;
-          weeklyVol[wIdx] += charge * reps * series;
-        });
-      });
-    });
-    // Teintes du thème actif : l'accent à intensité décroissante par groupe (gris pour « Autre »)
-    const gi = Object.keys(MUSCLE_GROUPS).indexOf(group);
-    const color = gi >= 0 ? _tcA('--accent', [1, 0.72, 0.5, 0.32][gi] || 0.25) : _tcA('--muted', 0.55);
+  const groups = filterGroup === 'all' ? [...MUSCLE_GROUP_LIST, MUSCLE_GROUP_OTHER] : [filterGroup];
+  const studentBW = parseFloat((savedProgress.poids || []).filter(v => v != null).at(-1)) || 75;
+  const vol = volumeByGroup(_statEntries(), weekCount, studentBW, null, backoffGroups(trainingData.days));
+  // Une couleur franche par groupe (comme les macros de la nutrition : accent / ambre / vert…).
+  // Les 4 premières suivent le thème actif ; les autres sont des teintes fixes bien distinctes.
+  const colorOf = {
+    'Pectoraux': () => _tc('--accent'),
+    'Dos':       () => _tc('--ok'),
+    'Épaules':   () => _tc('--warn'),
+    'Biceps':    () => '#4DA3FF',
+    'Triceps':   () => '#B57BFF',
+    'Jambes':    () => _tc('--danger'),
+    'Abdos':     () => '#2ED3C6',
+  };
+  let datasets = groups.map(group => {
+    const weeklyVol = vol[group] || Array(weekCount).fill(0);
+    const color = colorOf[group] ? colorOf[group]() : _tcA('--muted', 0.55);
     return { label: group, data: weeklyVol, backgroundColor: color, borderColor: color, borderWidth: 0, borderRadius: 4 };
   });
+  // Seules les semaines qui ont des données s'affichent (le graphe s'étend quand de nouvelles données arrivent)
+  const [from, to] = _dataWeekRange(datasets.map(d => d.data));
+  datasets = datasets.map(d => ({ ...d, data: d.data.slice(from, to + 1) }));
+  const labels = Array.from({ length: to - from + 1 }, (_, i) => 'S' + (from + i + 1));
   return { labels, datasets };
+}
+
+// Coach-only hint: exercises the name dictionary can't classify yet.
+function _renderUnclassified() {
+  const el = document.getElementById('vol-unclassified');
+  if (!el) return;
+  const names = [];
+  const inh = backoffGroups(trainingData.days);
+  Object.entries(trainingData.days).forEach(([d, day]) => (day.exercises || []).forEach(ex => { if (ex.name && !inh[d + '|' + ex.name]) names.push(ex.name); }));
+  const miss = (typeof isCoach === 'function' && isCoach()) ? unclassifiedNames(names) : [];
+  el.hidden = !miss.length;
+  el.textContent = miss.length ? `${miss.length} exercice${miss.length > 1 ? 's' : ''} non classé${miss.length > 1 ? 's' : ''} (Autre) : ${miss.join(', ')}` : '';
 }
 
 function updateVolumeChart() {
@@ -4257,6 +4386,7 @@ function updateVolumeChart() {
   if (charts['chart-volume']) { charts['chart-volume'].destroy(); }
   const filterGroup = document.getElementById('vol-muscle-select') ? document.getElementById('vol-muscle-select').value : 'all';
   const { labels, datasets } = _computeVolumeData(filterGroup);
+  _renderUnclassified();
   charts['chart-volume'] = new Chart(el.getContext('2d'), {
     type: 'bar',
     data: { labels, datasets },
@@ -4657,25 +4787,32 @@ async function loadStudentData(studentId) {
   {
     const { data: logs } = await sb
       .from('exercise_logs')
-      .select('exercise_name, day_number, week_number, series_done, reps_done, charge_kg, done_value, completed, synced_at')
+      .select('exercise_name, day_number, week_number, series_done, reps_done, charge_kg, done_value, completed, notes, logged_date, synced_at')
       .eq('student_id', studentId)
       .not('day_number', 'is', null)
       .order('synced_at', { ascending: true });
     if (!Ctx.isCurrent(gen)) return;
+    _statsLogs = logs || [];   // actual history for the Stats tab (coach sees real charges)
     const logsBusy = !switchingStudent && _coachIsEditing(studentId);
     if (logsBusy) _deferStudentReload(studentId);
     let applied = false;
     (logsBusy ? [] : (logs || [])).forEach(l => {
-      if (plan && plan.updated_at && l.synced_at && l.synced_at <= plan.updated_at) return;
+      const isOld = !!(plan && plan.updated_at && l.synced_at && l.synced_at <= plan.updated_at);
       const day = trainingData.days[l.day_number];
-      const ex = day && (day.exercises || []).find(e => e.name === l.exercise_name);
-      if (!ex) return;
-      if (!ex.weeks) ex.weeks = [];
-      while (ex.weeks.length < l.week_number) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
-      const w = ex.weeks[l.week_number - 1];
-      // Coach keeps the TARGET series/reps/charge; only "réalisé" is merged (sync-core.js)
-      applyLogToWeek(w, l, typeof isCoach === 'function' && isCoach());
-      applied = true;
+      if (!day) return;
+      // Même nom d'exercice deux fois dans un jour (ex. Deadlift ×2) : un seul log (clé = nom),
+      // il vaut pour les deux lignes — sinon la séance ne s'affiche jamais « complétée ».
+      const sameName = (day.exercises || []).filter(e => e.name === l.exercise_name);
+      sameName.forEach((ex, k) => {
+        if (!ex.weeks) ex.weeks = [];
+        while (ex.weeks.length < l.week_number) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
+        const w = ex.weeks[l.week_number - 1];
+        if (isOld) { if (applyOldLogToWeek(w, l)) applied = true; return; }
+        if (k > 0 && String(w.done || '').trim()) return;
+        // Coach keeps the TARGET series/reps/charge; only "réalisé" is merged (sync-core.js)
+        applyLogToWeek(w, l, k > 0 || (typeof isCoach === 'function' && isCoach()));
+        applied = true;
+      });
     });
     if (applied) {
       localStorage.setItem(pk('training'), JSON.stringify(trainingData.days));
@@ -5790,8 +5927,15 @@ document.addEventListener('keydown', e => {
 
   document.addEventListener('click', closeMenu);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
-  window.addEventListener('resize', closeMenu);
-  window.addEventListener('scroll', closeMenu, true);
+  // Scrolling the menu itself (or a mobile address-bar resize) must not close it:
+  // only a page scroll / real width change does.
+  let _pkW = window.innerWidth;
+  window.addEventListener('resize', () => { if (window.innerWidth !== _pkW) { _pkW = window.innerWidth; closeMenu(); } });
+  window.addEventListener('scroll', e => {
+    if (openPk && e.target && e.target.nodeType === 1 && openPk.menu.contains(e.target)) return;
+    if (openPk && e.target === openPk.menu) return;
+    closeMenu();
+  }, true);
   const init = () => document.querySelectorAll('select').forEach(enhance);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
