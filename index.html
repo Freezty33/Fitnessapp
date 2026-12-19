@@ -175,25 +175,6 @@
     <h2>Progression par exercice</h2>
     <div class="exercise-selector">
       <select id="exercise-select" onchange="updateExerciseChart()">
-        <option value="Abdos à la poulie/crunch">Abdos à la poulie/crunch</option>
-        <option value="Tirage uni horizontal">Tirage uni horizontal</option>
-        <option value="Low Row">Low Row</option>
-        <option value="Tirage vertical prise large">Tirage vertical prise large</option>
-        <option value="Curl biceps à la poulie">Curl biceps à la poulie</option>
-        <option value="Curl biceps supination sur banc">Curl biceps supination sur banc</option>
-        <option value="Couché à la smith">Couché à la smith</option>
-        <option value="Butterfly">Butterfly</option>
-        <option value="Chestpress classique">Chestpress classique</option>
-        <option value="Machine à dips">Machine à dips</option>
-        <option value="Extension triceps à la corde">Extension triceps à la corde</option>
-        <option value="Squat smith pieds surélevés">Squat smith pieds surélevés</option>
-        <option value="Fentes bulgares haltères">Fentes bulgares haltères</option>
-        <option value="Leg Extension">Leg Extension</option>
-        <option value="Leg curl assis">Leg curl assis</option>
-        <option value="Incliné smith">Incliné smith</option>
-        <option value="Lat Pulldown">Lat Pulldown</option>
-        <option value="Tractions guidées">Tractions guidées</option>
-        <option value="Élévations latérales assis">Élévations latérales assis</option>
       </select>
     </div>
     <div class="graph-card full-width">
@@ -210,16 +191,21 @@
         <label hidden>Groupe musculaire</label>
         <select id="vol-muscle-select" onchange="updateVolumeChart()">
           <option value="all">Tous</option>
-          <option value="Dos / Biceps">Dos / Biceps</option>
-          <option value="Pectoraux / Triceps">Pectoraux / Triceps</option>
+          <option value="Pectoraux">Pectoraux</option>
+          <option value="Dos">Dos</option>
+          <option value="Épaules">Épaules</option>
+          <option value="Biceps">Biceps</option>
+          <option value="Triceps">Triceps</option>
           <option value="Jambes">Jambes</option>
-          <option value="Épaules / Dos">Épaules / Dos</option>
+          <option value="Abdos">Abdos</option>
+          <option value="Autre">Autre</option>
         </select>
       </div>
     </div>
     <div class="graph-card full-width volume-chart-card">
       <canvas id="chart-volume"></canvas>
     </div>
+    <p class="vol-unclassified" id="vol-unclassified" hidden></p>
   </div>
 
   <div class="volume-section vol-cum-section">
@@ -496,6 +482,8 @@
 <script src="auth.js"></script>
 <script src="offline-sync.js"></script>
 <script src="sync-core.js"></script>
+<script src="exercise-groups.js"></script>
+<script src="stats-core.js"></script>
 <script src="nutrition-core.js"></script>
 <script src="rdv-core.js"></script>
 <script src="app.js"></script>

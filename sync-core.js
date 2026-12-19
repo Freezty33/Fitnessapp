@@ -102,6 +102,17 @@ function applyLogToWeek(week, log, coach) {
   return week;
 }
 
+// Log plus ancien que la dernière sauvegarde du plan : on ne touche ni aux cibles ni à une valeur
+// existante, on se contente de COMBLER un « réalisé » vide (l'historique ne doit pas disparaître
+// parce que le coach a retouché le plan). Retourne true si la semaine a été modifiée.
+function applyOldLogToWeek(week, log) {
+  if (!week || !log || !log.completed) return false;
+  const v = String(log.done_value == null ? '' : log.done_value).trim();
+  if (!v || String(week.done == null ? '' : week.done).trim()) return false;
+  week.done = v;
+  return true;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { createPlanSaveQueue, applyLogToWeek, chargeNum };
+  module.exports = { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum };
 }

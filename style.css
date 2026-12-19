@@ -4456,7 +4456,7 @@ body:has(.plan-overlay) .bottom-tab-bar { display:none; }
 .pk-btn svg { flex:none; color:var(--muted); transition:transform .15s; }
 .pk-btn.open svg { transform:rotate(180deg); }
 .pk-lbl { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pk-menu { position:fixed; z-index:400; overflow-y:auto; padding:4px; border-radius:14px; background:var(--card2); border:1px solid var(--border); box-shadow:0 14px 34px rgba(0,0,0,.4); display:flex; flex-direction:column; gap:2px; }
+.pk-menu { position:fixed; z-index:400; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; padding:4px; border-radius:14px; background:var(--card2); border:1px solid var(--border); box-shadow:0 14px 34px rgba(0,0,0,.4); display:flex; flex-direction:column; gap:2px; }
 .pk-opt { display:flex; align-items:center; height:34px; padding:0 12px; border:0; border-radius:10px; background:none; text-align:left; cursor:pointer; white-space:nowrap; flex:none; }
 .pk-opt:hover { background:color-mix(in srgb, var(--accent) 12%, transparent); }
 .pk-opt.sel { background:var(--accent-soft); color:var(--accent); }
@@ -4812,3 +4812,15 @@ html, body { overflow-x:hidden; overflow-x:clip; overscroll-behavior-x:none; max
 .rdv-confirm { position:fixed; left:14px; right:14px; bottom:calc(76px + env(safe-area-inset-bottom)); z-index:600; }
 .rdv-confirm[hidden] { display:none; }
 #tab-rdv { padding-bottom:84px; }
+.vol-unclassified { margin:10px 4px 0; font-size:12px; line-height:1.4; color:var(--muted); }
+.undo-toast{display:flex;align-items:center;gap:12px;pointer-events:auto}
+.undo-toast span{font-size:13px;line-height:1.3}
+.undo-toast-btn{flex:none;border:0;background:transparent;color:var(--bg);font-weight:800;font-size:13px;text-decoration:underline;padding:4px 2px;cursor:pointer}
+/* Historique des bilans : une ligne repliable par semaine (réutilise .pg-days / .pg-dn / .pg-tg / .pg-add) */
+.bh-weeks{margin:6px 0 0}
+.bh-wtitle{flex:1;min-width:0;min-height:44px;background:transparent;border:0;color:var(--text);font-size:15px;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:1px;cursor:pointer}
+.bh-wtitle b{font-weight:600}
+.bh-wtitle small{font-size:12px;color:var(--muted)}
+.bh-wtitle:focus-visible{outline:2px solid var(--accent);border-radius:var(--radius-sm)}
+.bh-wcount{min-width:60px}
+.bh-wbody{padding:2px 0 6px}

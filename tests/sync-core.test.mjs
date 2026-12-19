@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const { createPlanSaveQueue, applyLogToWeek, chargeNum } = createRequire(import.meta.url)('../sync-core.js');
+const { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum } = createRequire(import.meta.url)('../sync-core.js');
 
 // Manual timer harness so tests are deterministic
 function fakeTimers() {
@@ -139,4 +139,20 @@ test('student: logged load that matches the range reference keeps the range', ()
   assert.equal(w.charge, '25-35');
   applyLogToWeek(w, { charge_kg: 40, completed: false }, false);
   assert.equal(w.charge, 40);
+});
+
+test('applyOldLogToWeek comble un « réalisé » vide sans toucher aux cibles', () => {
+  const w = { series: '3', reps: '8', charge: '40', done: '' };
+  assert.equal(applyOldLogToWeek(w, { completed: true, done_value: '3x8', charge_kg: 99 }), true);
+  assert.deepEqual(w, { series: '3', reps: '8', charge: '40', done: '3x8' });
+});
+
+test('applyOldLogToWeek n\'écrase jamais une valeur existante et ignore les logs non complétés', () => {
+  const w = { done: '4x6' };
+  assert.equal(applyOldLogToWeek(w, { completed: true, done_value: '3x8' }), false);
+  assert.equal(w.done, '4x6');
+  const v = { done: '' };
+  assert.equal(applyOldLogToWeek(v, { completed: false, done_value: '3x8' }), false);
+  assert.equal(applyOldLogToWeek(v, { completed: true, done_value: '  ' }), false);
+  assert.equal(v.done, '');
 });
