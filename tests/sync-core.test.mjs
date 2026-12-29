@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-const { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum } = createRequire(import.meta.url)('../sync-core.js');
+const { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum, carryOverCharge } = createRequire(import.meta.url)('../sync-core.js');
 
 // Manual timer harness so tests are deterministic
 function fakeTimers() {
@@ -155,4 +155,45 @@ test('applyOldLogToWeek n\'écrase jamais une valeur existante et ignore les log
   assert.equal(applyOldLogToWeek(v, { completed: false, done_value: '3x8' }), false);
   assert.equal(applyOldLogToWeek(v, { completed: true, done_value: '  ' }), false);
   assert.equal(v.done, '');
+});
+
+test('carryOverCharge: empty weeks inherit the last charge, chained', () => {
+  const w = [{charge:'40'},{charge:''},{charge:undefined},{charge:'—'}];
+  carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['40','40','40','40']);
+  assert.equal(w[0].chargeCarried, undefined);
+  assert.equal(w[1].chargeCarried, true);
+});
+test('carryOverCharge: a non-empty target is never overridden and becomes the new reference', () => {
+  const w = [{charge:'40'},{charge:'45'},{charge:''}];
+  carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['40','45','45']);
+});
+test('carryOverCharge: idempotent, follows later edits, keeps ranges, nothing to carry', () => {
+  const w = [{charge:''},{charge:''},{charge:''}];
+  carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['','','']);
+  w[0].charge = '25-35'; carryOverCharge(w); carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['25-35','25-35','25-35']);
+  w[0].charge = '30'; carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['30','30','30']);
+  w[1].charge = '50'; delete w[1].chargeCarried; carryOverCharge(w);
+  assert.deepEqual(w.map(x=>x.charge), ['30','50','50']);
+});
+test('applyLogToWeek clears chargeCarried when a real log charge lands', () => {
+  const wk = {charge:'40', chargeCarried:true, done:''};
+  applyLogToWeek(wk, {charge_kg:42, completed:false}, false);
+  assert.equal(wk.charge, 42); assert.equal(wk.chargeCarried, undefined);
+});
+
+test('applyOldLogToWeek: fillCharge fills an EMPTY charge only, even for a non-completed log', () => {
+  const a = {charge:'', done:''};
+  assert.equal(applyOldLogToWeek(a, {charge_kg:40, completed:false}, true), true);
+  assert.equal(a.charge, 40);
+  const b = {charge:'45', done:''};
+  assert.equal(applyOldLogToWeek(b, {charge_kg:40, completed:false}, true), false);
+  assert.equal(b.charge, '45');
+  const c = {charge:'', done:''};
+  assert.equal(applyOldLogToWeek(c, {charge_kg:40, completed:false}), false);
+  assert.equal(c.charge, '');
 });
