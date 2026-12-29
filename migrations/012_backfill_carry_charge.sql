@@ -38,19 +38,20 @@ begin
       where wp.student_id = p_student
     ),
     cand as (
-      select l.id, l.day_number, l.week_number, l.exercise_name, p.weeks_data
+      select distinct on (l.id) l.id, l.day_number, l.week_number, l.exercise_name, p.weeks_data
       from public.exercise_logs l
       join plan p on p.name = l.exercise_name and p.day_number = l.day_number
       where l.student_id = p_student
         and l.completed = true and l.charge_kg is null
         and l.week_number >= 2
         and nullif(btrim(coalesce(p.weeks_data -> (l.week_number - 1) ->> 'charge','')), '') is null
+      order by l.id
     )
     select c.*,
       (select l2.charge_kg from public.exercise_logs l2
         where l2.student_id = p_student and l2.exercise_name = c.exercise_name
-          and l2.day_number = c.day_number
-          and l2.charge_kg is not null and l2.charge_kg > 0 and l2.week_number < c.week_number
+          and l2.day_number = c.day_number and l2.id <> c.id
+          and l2.charge_kg is not null and l2.charge_kg > 0 and l2.week_number <= c.week_number
         order by l2.week_number desc, l2.logged_date desc limit 1) as from_log,
       (select public.plan_charge_num(x.w ->> 'charge')
          from jsonb_array_elements(c.weeks_data) with ordinality as x(w, n)
@@ -59,6 +60,7 @@ begin
           and public.plan_charge_num(x.w ->> 'charge') is not null
         order by x.n desc limit 1) as from_plan
     from cand c
+    order by c.day_number, c.week_number, c.exercise_name
   loop
     if coalesce(r.from_log, r.from_plan) is null then continue; end if;
     log_id := r.id; day_number := r.day_number; week_number := r.week_number;
