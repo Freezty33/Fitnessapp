@@ -4824,3 +4824,6 @@ html, body { overflow-x:hidden; overflow-x:clip; overscroll-behavior-x:none; max
 .bh-wtitle:focus-visible{outline:2px solid var(--accent);border-radius:var(--radius-sm)}
 .bh-wcount{min-width:60px}
 .bh-wbody{padding:2px 0 6px}
+
+/* Charge reprise de la semaine précédente (cible vide) */
+.metric-val.is-carried,.wm-stat-val.is-carried{opacity:.6;font-style:italic}

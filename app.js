@@ -212,6 +212,13 @@ function _propagateToNextWeeks(ex, wIdx, field, oldVal) {
   }
 }
 
+// Student typed a charge on week wIdx: it becomes the reference and later EMPTY weeks follow it.
+function _carryAfterChargeEdit(ex, wIdx) {
+  if (typeof isCoach === 'function' && isCoach()) return;
+  if (ex.weeks && ex.weeks[wIdx]) delete ex.weeks[wIdx].chargeCarried;
+  carryOverCharge(ex.weeks);
+}
+
 function persistTraining() {
   localStorage.setItem(pk('training'), JSON.stringify(trainingData.days));
   if (typeof isCoach !== 'function' || !isCoach()) return;  // only coaches write plans
@@ -1492,7 +1499,7 @@ function _wmRender(dir) {
           <span class="wm-stat-label">${coachEdit ? 'CHARGE (KG)' : 'MA CHARGE (KG)'}</span>
           <div class="wm-stepper">
             <button type="button" class="wm-step" aria-label="Moins" onclick="_wmStepCharge(-1)">−</button>
-            <span class="wm-stat-val" contenteditable="true" id="wm-charge-input"
+            <span class="wm-stat-val${w.chargeCarried ? ' is-carried' : ''}" contenteditable="true" id="wm-charge-input"
                 inputmode="text" oninput="_wmQueueSave('charge',this)" onblur="saveWmCharge()">${charge !== '—' ? charge : ''}</span>
             <button type="button" class="wm-step" aria-label="Plus" onclick="_wmStepCharge(1)">+</button>
           </div>
@@ -1597,6 +1604,7 @@ function saveWmCharge() {
   if (String(oldCharge ?? '') === val) return;
   ex.weeks[wIdx].charge = val;
   _propagateToNextWeeks(ex, wIdx, 'charge', oldCharge);
+  _carryAfterChargeEdit(ex, wIdx);
   trainingData.days[currentDay].exercises[current] = ex;
   persistTraining();
   _wmRefreshObjectif();
@@ -2004,7 +2012,7 @@ function renderTraining() {
           </div>
           <div class="metric">
             <span class="metric-label">Charge (kg)</span>
-            <span class="metric-val editable"
+            <span class="metric-val editable${w.chargeCarried ? ' is-carried' : ''}"
                   contenteditable="true"
                   onblur="saveWeekField(${currentDay},${i},${wIdx},'charge',this)">${h(String(w.charge ?? ''))}</span>
           </div>
@@ -2774,6 +2782,7 @@ function saveWeekField(dayId, exIdx, wIdx, field, el) {
   const oldVal = weeks[wIdx][field];
   weeks[wIdx][field] = val;
   _propagateToNextWeeks(trainingData.days[dayId].exercises[exIdx], wIdx, field, oldVal);
+  if (field === 'charge') _carryAfterChargeEdit(trainingData.days[dayId].exercises[exIdx], wIdx);
   persistTraining();
   updateKPIs();
   if (field === 'done') _updateTrainingTabDot();
@@ -4813,13 +4822,17 @@ async function loadStudentData(studentId) {
         if (!ex.weeks) ex.weeks = [];
         while (ex.weeks.length < l.week_number) ex.weeks.push({ series:'', reps:'', charge:'', done:'' });
         const w = ex.weeks[l.week_number - 1];
-        if (isOld) { if (applyOldLogToWeek(w, l)) applied = true; return; }
+        if (isOld) { if (applyOldLogToWeek(w, l, k === 0 && !(typeof isCoach === 'function' && isCoach()))) applied = true; return; }
         if (k > 0 && String(w.done || '').trim()) return;
         // Coach keeps the TARGET series/reps/charge; only "réalisé" is merged (sync-core.js)
         applyLogToWeek(w, l, k > 0 || (typeof isCoach === 'function' && isCoach()));
         applied = true;
       });
     });
+    if (!logsBusy && typeof isCoach === 'function' && !isCoach()) {
+      Object.values(trainingData.days).forEach(d => (d.exercises || []).forEach(e => carryOverCharge(e.weeks)));
+      applied = true;
+    }
     if (applied) {
       localStorage.setItem(pk('training'), JSON.stringify(trainingData.days));
       renderTraining();

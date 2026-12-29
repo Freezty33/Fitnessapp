@@ -96,7 +96,7 @@ function applyLogToWeek(week, log, coach) {
     if (log.reps_done)   week.reps   = log.reps_done;
     // Keep a range / multi-value target ("25-35") when its reference value
     // already matches what was logged; only replace it if the load differs.
-    if (log.charge_kg != null && chargeNum(week.charge) !== Number(log.charge_kg)) week.charge = log.charge_kg;
+    if (log.charge_kg != null && chargeNum(week.charge) !== Number(log.charge_kg)) { week.charge = log.charge_kg; delete week.chargeCarried; }
   }
   week.done = log.completed ? (log.done_value || week.done || '') : '';
   return week;
@@ -105,14 +105,40 @@ function applyLogToWeek(week, log, coach) {
 // Log plus ancien que la dernière sauvegarde du plan : on ne touche ni aux cibles ni à une valeur
 // existante, on se contente de COMBLER un « réalisé » vide (l'historique ne doit pas disparaître
 // parce que le coach a retouché le plan). Retourne true si la semaine a été modifiée.
-function applyOldLogToWeek(week, log) {
-  if (!week || !log || !log.completed) return false;
+function applyOldLogToWeek(week, log, fillCharge) {
+  if (!week || !log) return false;
+  let changed = false;
+  // Student view only: an OLD log's charge fills an EMPTY plan charge (never a coach target),
+  // so carryOverCharge can start from it.
+  if (fillCharge && log.charge_kg != null && Number(log.charge_kg) > 0
+      && String(week.charge == null ? '' : week.charge).trim() === '') {
+    week.charge = log.charge_kg; changed = true;
+  }
+  if (!log.completed) return changed;
   const v = String(log.done_value == null ? '' : log.done_value).trim();
-  if (!v || String(week.done == null ? '' : week.done).trim()) return false;
+  if (!v || String(week.done == null ? '' : week.done).trim()) return changed;
   week.done = v;
   return true;
 }
 
+// Student view: a week whose charge target is EMPTY inherits the last non-empty charge of an
+// earlier week (typed by the student or set by the coach). A week that has a charge is never
+// touched. Inherited values are flagged `chargeCarried` (display only; never saved to the plan)
+// and recomputed on every call, so they follow later edits. Idempotent.
+function carryOverCharge(weeks) {
+  if (!Array.isArray(weeks)) return weeks;
+  const empty = c => { const t = String(c == null ? '' : c).trim(); return t === '' || t === '—'; };
+  let last = '';
+  weeks.forEach(w => {
+    if (!w) return;
+    if (w.chargeCarried) { w.charge = ''; delete w.chargeCarried; }
+    if (empty(w.charge)) {
+      if (last !== '') { w.charge = last; w.chargeCarried = true; }
+    } else last = w.charge;
+  });
+  return weeks;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum };
+  module.exports = { createPlanSaveQueue, applyLogToWeek, applyOldLogToWeek, chargeNum, carryOverCharge };
 }
